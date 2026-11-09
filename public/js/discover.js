@@ -380,20 +380,50 @@
   // Results
   // ---------------------------------------------------------------------------
 
-  function renderFacts(profile) {
+  /** One row of the filter panel: the filter, its value, and where it came from (with the applicant's own words). */
+  function renderFilterRow(filter) {
+    var li = el('li', 'find-filter find-filter-' + filter.source);
+    var head = el('div', 'find-filter-head');
+    append(head, el('span', 'nofo-chip-label', filter.label), el('strong', null, filter.value));
+    append(li, head);
+    var src = D.filterSource(filter);
+    append(li, el('span', 'find-filter-source find-filter-source-' + src.kind, src.text));
+    filter.quotes.forEach(function (quote) { append(li, el('span', 'nofo-chip-quote', '“' + quote + '”')); });
+    if (filter.note) append(li, el('span', 'nofo-meta find-filter-note', filter.note));
+    return li;
+  }
+
+  /**
+   * "What I understood from your description": the Simpler.Grants.gov filters that were defined, each with the
+   * applicant's own words (or the default or checkbox it came from), then the other details that were read.
+   */
+  function renderFacts(profile, appliedFilters) {
     var facts = D.profileFacts(profile);
-    if (facts.length === 0) return null;
-    var card = el('div', 'card');
+    var filters = Array.isArray(appliedFilters) ? appliedFilters : [];
+    if (facts.length === 0 && filters.length === 0) return null;
+    var card = el('div', 'card find-understood');
     append(card, el('h3', null, 'What I understood from your description'));
-    var ul = el('ul', 'nofo-chips');
-    facts.forEach(function (f) {
-      var li = el('li', 'nofo-chip');
-      var text = el('div', 'nofo-chip-text');
-      append(text, el('span', 'nofo-chip-label', f.label), el('strong', null, f.value), el('span', 'nofo-chip-quote', '“' + f.quote + '”'));
-      append(li, text);
-      append(ul, li);
-    });
-    append(card, ul);
+
+    if (filters.length > 0) {
+      append(card, el('h4', null, 'Filters for the search'));
+      append(card, el('p', 'nofo-meta', 'These are the Simpler.Grants.gov filters, set only from your own words (quoted), a default, or a checkbox. A filter you did not name is left open, so no agency is assumed.'));
+      var fl = el('ul', 'find-filters');
+      filters.forEach(function (f) { append(fl, renderFilterRow(f)); });
+      append(card, fl);
+    }
+
+    if (facts.length > 0) {
+      append(card, el('h4', null, 'Other details I read (used to rank the results)'));
+      var ul = el('ul', 'nofo-chips');
+      facts.forEach(function (f) {
+        var li = el('li', 'nofo-chip');
+        var text = el('div', 'nofo-chip-text');
+        append(text, el('span', 'nofo-chip-label', f.label), el('strong', null, f.value), el('span', 'nofo-chip-quote', '“' + f.quote + '”'));
+        append(li, text);
+        append(ul, li);
+      });
+      append(card, ul);
+    }
     return card;
   }
 
@@ -861,7 +891,7 @@
     if (apiCalls) append(els.results, apiCalls);
     var trace = renderTrace(data.trace);
     if (trace) append(els.results, trace);
-    var facts = renderFacts(data.profile);
+    var facts = renderFacts(data.profile, data.appliedFilters);
     if (facts) append(els.results, facts);
 
     var scoredBox = renderScored(data.scored);

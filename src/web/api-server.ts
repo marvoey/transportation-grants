@@ -13,6 +13,8 @@ import eligibilityRouter from './routes/eligibility.js';
 import deadlinesRouter from './routes/deadlines.js';
 import chatRouter from './routes/chat.js';
 import { createNofoRouter } from './routes/nofo.js';
+import { createAgenciesRouter } from './routes/agencies.js';
+import { createCatalogRouter } from './routes/catalog.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -66,6 +68,12 @@ export function createApp(): Application {
 
   // NOFO applicant assessment: reads locally ingested packages; has its own rate limits.
   app.use('/api/nofo', createNofoRouter());
+
+  // Grants data page: downloads the open and forecasted listings from Simpler.Grants.gov and summarizes them.
+  app.use('/api/catalog', createCatalogRouter());
+
+  // Agencies page: makes the one call POST /v1/agencies/search and returns it summarized.
+  app.use('/api/agencies', createAgenciesRouter());
 
   // Health check endpoint
   app.get('/api/health', async (req: Request, res: Response) => {

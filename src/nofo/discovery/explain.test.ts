@@ -19,14 +19,14 @@ const input = (over: Partial<ExplainInput> = {}): ExplainInput => ({
   examined: 11,
   shownTitles: ['Bridge Program', 'Highway Program'],
   includeHistorical: false,
-  widened: false,
+  relaxed: [],
   ...over,
 });
 const modelSays = (explanation: unknown): LlmFn =>
   (async () => ({ text: JSON.stringify({ explanation }), stopReason: 'end_turn', model: 'm', inputTokens: 1, outputTokens: 1 })) as LlmFn;
 
 const GOOD =
-  'You asked for a search around your county bridge project. It looked at open U.S. Department of Transportation listings for the words bridge and infrastructure. Applicant type and award size were not used to exclude anything, only to order the results. Eleven listings were checked and two are shown.';
+  'You asked for a search around your county bridge project. It looked at open listings from every agency for the words bridge and infrastructure. No filters were named, so nothing else narrowed the search. Eleven listings were checked and two are shown.';
 
 describe('what the model is given', () => {
   it('puts the applicant text, the exact requests and the outcome in separate tagged blocks, and cannot be broken out of them', () => {
@@ -88,21 +88,26 @@ describe('explainSearch', () => {
 });
 
 describe('the template explanation', () => {
-  it('names the project, the search words and the counts, and says what was not filtered', () => {
+  it('names the project, the search words and the counts, and says every agency was searched', () => {
     const text = codeExplanation(input());
-    expect(text).toMatch(/open U\.S\. Department of Transportation/);
+    expect(text).toMatch(/open opportunities from all agencies/);
+    expect(text).not.toMatch(/narrowed by the filters you named/);
     expect(text).toMatch(/For your bridge project, I searched for bridge infrastructure/);
-    expect(text).toMatch(/Applicant type, award size and cost sharing were not used to exclude anything/);
     expect(text).toMatch(/11 listings were checked and 2 are shown/);
   });
 
-  it('says so when there were no project words, and when the search widened or included history', () => {
+  it('says so when there were no project words, when filters were named, when a fallback search left filters out, and when history was included', () => {
     const none = codeExplanation(input({ plans: primaryPlans({ projectTypes: [], terms: [] }, { includeHistorical: false }) }));
     expect(none).toMatch(/did not have project words/);
-    const wide = codeExplanation(input({ widened: true, includeHistorical: true, examined: 1, shownTitles: ['Only one'] }));
-    expect(wide).toMatch(/open, closed and archived/);
-    expect(wide).toMatch(/other agencies/);
-    expect(wide).toMatch(/1 listing was checked and 1 is shown/);
+    const named = primaryPlans(
+      { ...profile, filters: { agencies: [], fundingInstruments: [{ value: 'grant', quote: 'a grant' }], applicantTypes: [], fundingCategories: [], assistanceListings: [] } },
+      { includeHistorical: false }
+    );
+    expect(codeExplanation(input({ plans: named }))).toMatch(/narrowed by the filters you named/);
+    const relaxed = codeExplanation(input({ relaxed: ['eligibility', 'cost sharing'], includeHistorical: true, examined: 1, shownTitles: ['Only one'] }));
+    expect(relaxed).toMatch(/open, closed and archived/);
+    expect(relaxed).toMatch(/without the eligibility, cost sharing filters because few listings matched/);
+    expect(relaxed).toMatch(/1 listing was checked and 1 is shown/);
   });
 });
 

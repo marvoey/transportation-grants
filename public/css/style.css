@@ -1580,3 +1580,54 @@ body.tray-open .tray:not(.is-open) .tray-tab {
   font-size: 0.82rem;
   overflow-wrap: anywhere;
 }
+
+/* Find grants: the filters that were defined, one row each (mirrors the filter panel on Simpler.Grants.gov) */
+.find-understood h4 {
+  margin: 1rem 0 0.35rem;
+  font-size: 1rem;
+}
+
+.find-filters {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 0.6rem;
+  margin: 0.5rem 0 0.5rem;
+}
+
+.find-filter {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid #d5dde8;
+  border-left: 4px solid #d5dde8;
+  background: #fafcff;
+}
+
+.find-filter-words {
+  border-left-color: #003d7a;
+}
+
+.find-filter-choice,
+.find-filter-rule {
+  border-left-color: #9ca3af;
+}
+
+.find-filter-none {
+  opacity: 0.75;
+}
+
+.find-filter-head {
+  display: flex;
+  flex-direction: column;
+}
+
+.find-filter-source {
+  font-size: 0.8rem;
+  color: #555;
+}
+
+.find-filter-note {
+  font-size: 0.8rem;
+}

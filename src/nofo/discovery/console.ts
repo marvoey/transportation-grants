@@ -1,7 +1,7 @@
 import type { SearchPlan } from './filters.js';
 import type { PlanOutcome } from './search.js';
 import type { ConsoleFn } from '../progress.js';
-import type { ProjectProfile } from './schemas.js';
+import { namedFilterKeys, type ProjectProfile } from './schemas.js';
 import { money } from './rank.js';
 import type { ApiCall } from './schemas.js';
 
@@ -18,9 +18,20 @@ const json = (value: unknown): string => JSON.stringify(value);
 
 /** What each part of a request means, in the words used on screen. */
 const FILTER_NOTES: Record<string, string> = {
-  top_level_agency: 'hard filter: the agency field is reliable',
-  opportunity_status: 'hard filter: open, or closed when history is included',
-  funding_category: 'hard filter, only when widening beyond DOT',
+  top_level_agency: 'you named this agency',
+  agency: 'you named this sub-agency',
+  opportunity_status: 'open, or closed too when history is included',
+  funding_instrument: 'you named this kind of award',
+  applicant_type: 'you named this type of applicant ("other" and "unrestricted" added: many listings list only those)',
+  funding_category: 'you named this category',
+  is_cost_sharing: 'you said whether matching funds are possible',
+  post_date: 'you limited when it was posted',
+  close_date: 'you limited when it closes',
+  award_floor: 'you limited the award minimum',
+  award_ceiling: 'you limited the award maximum',
+  estimated_total_program_funding: 'you limited the program funding',
+  expected_number_of_awards: 'you limited the number of awards',
+  assistance_listing_number: 'you named this assistance listing number',
 };
 
 export function profileLines(profile: ProjectProfile, emit: ConsoleFn): void {
@@ -33,6 +44,8 @@ export function profileLines(profile: ProjectProfile, emit: ConsoleFn): void {
   row('profile.federalAsk', profile.federalAskUsd ? money(profile.federalAskUsd.value) : undefined);
   if (profile.totalCostUsd) row('profile.totalCost', money(profile.totalCostUsd.value));
   row('profile.searchWords', profile.terms.length ? json(profile.terms) : undefined);
+  const named = namedFilterKeys(profile.filters);
+  row('profile.filters', named.length ? json(named) : '(none named: every agency is searched)');
 }
 
 /** The request being assembled, one field per line, each with the reason it is there. */
@@ -48,14 +61,14 @@ export function buildLines(plan: SearchPlan, emit: ConsoleFn, draft: boolean): v
     emit({ kind: 'add', text: `+ query = ${json(body.query)}   # your project words (100 characters at most)` });
     emit({ kind: 'add', text: `+ query_operator = ${json(body.query_operator ?? 'OR')}   # a listing matching any word counts` });
   } else {
-    emit({ kind: 'note', text: '# no query: this is a broad pull of every listing that passes the filters' });
+    emit({ kind: 'note', text: '# no query: this search uses the filters alone' });
   }
   const sort = body.pagination.sort_order[0];
   emit({
     kind: 'add',
     text: `+ pagination = page ${body.pagination.page_offset}, ${body.pagination.page_size} per page, ordered by ${sort?.order_by ?? 'default'} ${sort?.sort_direction ?? ''}`.trimEnd(),
   });
-  emit({ kind: 'note', text: '# not filtered, only scored afterwards: applicant type, award size, cost sharing (the listings often leave them blank)' });
+  emit({ kind: 'note', text: '# a filter you did not name is not sent: that field is "any"' });
 }
 
 /** The exact request that goes out. The key is never part of this: the HTTP client adds it. */

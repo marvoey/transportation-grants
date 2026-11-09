@@ -106,4 +106,30 @@ describe('SimplerOpportunitySource', () => {
     await expect(source.getOpportunityWithAttachments('../../etc/passwd')).rejects.toBeInstanceOf(GrantServerError);
     expect(fetchImpl.calls).toHaveLength(0);
   });
+
+  describe('getRawOpportunity', () => {
+    it('returns the record exactly as the API sent it, including fields we do not use', async () => {
+      const body = fixture('detail-wcpp.json');
+      (body.data as Record<string, unknown>).brand_new_field = { anything: true };
+      const id = String(body.data.opportunity_id);
+      const { source, fetchImpl } = sourceReturning(body);
+      const raw = await source.getRawOpportunity(id);
+      expect(raw).toEqual(body.data);
+      expect(raw.brand_new_field).toEqual({ anything: true });
+      expect(Array.isArray(raw.attachments)).toBe(true);
+      expect(fetchImpl.calls[0].url).toBe(`https://api.example.test/v1/opportunities/${id}`);
+    });
+
+    it('rejects a malformed record, a different opportunity and an invalid id without echoing content', async () => {
+      const body = fixture('detail-build.json');
+      const id = String(body.data.opportunity_id);
+      (body.data as Record<string, unknown>).attachments = 'nope';
+      await expect(sourceReturning(body).source.getRawOpportunity(id)).rejects.toMatchObject({ kind: 'malformed_response' });
+      const other = fixture('detail-build.json');
+      await expect(sourceReturning(other).source.getRawOpportunity('00000000-0000-4000-8000-000000000001')).rejects.toMatchObject({ kind: 'malformed_response' });
+      const { source, fetchImpl } = sourceReturning(other);
+      await expect(source.getRawOpportunity('../etc/passwd')).rejects.toBeInstanceOf(GrantServerError);
+      expect(fetchImpl.calls).toHaveLength(0);
+    });
+  });
 });

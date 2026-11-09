@@ -1,39 +1,46 @@
 import { dollarAmountsIn } from '../extraction/check-values.js';
 import { matchKey } from '../ingest/normalize.js';
 import { LlmError, type LlmFn } from '../llm.js';
+import type { AgencyRecord } from '../simpler/agencies.js';
+import { verifyFilters } from './profile-filters.js';
 import {
+  FUNDING_CATEGORIES,
+  FUNDING_INSTRUMENTS,
+  OPPORTUNITY_APPLICANT_TYPES,
   DISCOVERY_APPLICANT_TYPES,
   DISCOVERY_PHASES,
   EMPTY_PROFILE,
   PROJECT_TYPES,
   ProjectProfileSchema,
+  namedFilterKeys,
   type DiscoveryApplicantType,
   type DiscoveryPhase,
   type ProjectProfile,
   type ProjectType,
 } from './schemas.js';
 
-export const PROFILE_PROMPT_VERSION = '1';
+export const PROFILE_PROMPT_VERSION = '2';
 
 /**
  * Generic transportation vocabulary per project type. Used to make sure a search has useful terms
- * even when the applicant used unusual words. Capital project types also get the broad word
+ * even when the applicant used unusual words. "transportation" is in every list because the search covers all
+ * agencies: without it a word like "bridge" mostly finds research programs ("bridge to independence", "bridge awards"). Capital project types also get the broad word
  * "infrastructure", because large general-purpose programs describe themselves that way and rarely
  * name the specific asset (a "bridge" query returns nothing for them).
  */
 export const TYPE_TERMS: Record<ProjectType, string[]> = {
-  bridge: ['bridge', 'infrastructure'],
-  roadway: ['highway', 'infrastructure'],
-  safety: ['safety'],
-  bike_ped: ['bicycle', 'pedestrian'],
-  transit: ['transit', 'infrastructure'],
-  rail: ['rail', 'infrastructure'],
-  freight_port: ['freight', 'port'],
-  aviation: ['airport'],
-  wildlife_connectivity: ['wildlife crossing'],
-  resilience: ['resilience', 'infrastructure'],
-  planning: ['planning'],
-  technology: ['technology'],
+  bridge: ['bridge', 'infrastructure', 'transportation'],
+  roadway: ['highway', 'infrastructure', 'transportation'],
+  safety: ['safety', 'transportation'],
+  bike_ped: ['bicycle', 'pedestrian', 'transportation'],
+  transit: ['transit', 'infrastructure', 'transportation'],
+  rail: ['rail', 'infrastructure', 'transportation'],
+  freight_port: ['freight', 'port', 'transportation'],
+  aviation: ['airport', 'transportation'],
+  wildlife_connectivity: ['wildlife crossing', 'transportation'],
+  resilience: ['resilience', 'infrastructure', 'transportation'],
+  planning: ['planning', 'transportation'],
+  technology: ['technology', 'transportation'],
   other: [],
 };
 
@@ -116,10 +123,35 @@ const wireFact = (value: Record<string, unknown>): Record<string, unknown> => ({
   properties: { present: { type: 'boolean' }, value, quote: { type: 'string' } },
 });
 
+/**
+ * The filters are one flat list of statements, not one object per filter: a schema with a field per filter (and long
+ * enums) is too large for the structured-output grammar (HTTP 400). Every statement has the same few fields; "kind"
+ * says which filter it is, and the prompt says what each field means for each kind. Code turns the list into the
+ * filters and keeps only what it can verify (see verifyFilters).
+ */
+const FILTER_STATEMENT_SCHEMA: Record<string, unknown> = {
+  type: 'array',
+  items: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['kind', 'value', 'min', 'max', 'withinDays', 'from', 'to', 'quote'],
+    properties: {
+      kind: { type: 'string' },
+      value: { type: 'string' },
+      min: { type: 'number' },
+      max: { type: 'number' },
+      withinDays: { type: 'number' },
+      from: { type: 'string' },
+      to: { type: 'string' },
+      quote: { type: 'string' },
+    },
+  },
+};
+
 export const PROFILE_JSON_SCHEMA: Record<string, unknown> = {
   type: 'object',
   additionalProperties: false,
-  required: ['projectTypes', 'applicantType', 'phase', 'federalAskUsd', 'totalCostUsd', 'stateName', 'terms'],
+  required: ['projectTypes', 'applicantType', 'phase', 'federalAskUsd', 'totalCostUsd', 'stateName', 'filters', 'terms'],
   properties: {
     projectTypes: {
       type: 'array',
@@ -135,6 +167,7 @@ export const PROFILE_JSON_SCHEMA: Record<string, unknown> = {
     federalAskUsd: wireFact({ type: 'number' }),
     totalCostUsd: wireFact({ type: 'number' }),
     stateName: wireFact({ type: 'string' }),
+    filters: FILTER_STATEMENT_SCHEMA,
     terms: { type: 'array', items: { type: 'string' } },
   },
 };
@@ -152,6 +185,15 @@ RULES
 6. Money values are whole US dollars ("$18 million" is 18000000). totalCostUsd is the cost of the whole project. federalAskUsd is what they plan to request from a federal program, never the total project cost. If one amount is given and it is unclear which it is, set both to not present.
 7. stateName: the US state of the project if the applicant names it.
 8. terms: up to 4 short search words or phrases (lower case, plain words, no punctuation or operators) taken from the applicant's own wording, for example "bridge" or "wildlife crossing". Do not add words the applicant did not use.
+9. filters: a list of the Simpler.Grants.gov search filters the applicant asked for in their own words, one statement per filter. Add a statement ONLY if the applicant states it. The kind of project alone never sets a filter, and you must not guess an agency or a funding category from the topic. Every statement needs a quote: the applicant's own words, copied exactly. Use an empty list when no filter was stated. In each statement set the fields that apply and leave the others as "" or 0. kind is one of:
+   - agency: a federal agency or sub-agency the applicant names. value is the agency as the applicant wrote it.
+   - fundingInstrument: only if they say what kind of award they want. value is exactly one of: ${FUNDING_INSTRUMENTS.join(', ')}.
+   - applicantType: the kind of organization that is applying or must be eligible. value is exactly one of: ${OPPORTUNITY_APPLICANT_TYPES.join(', ')}. ("a county" is county_governments, "a state DOT" is state_governments, "a tribe" is federally_recognized_native_american_tribal_governments, "a 501(c)(3)" is nonprofits_non_higher_education_with_501c3.)
+   - fundingCategory: only if they name a funding category or topic area as what they are looking for. value is exactly one of: ${FUNDING_CATEGORIES.join(', ')}.
+   - costSharing: value is "required" only if they ask for listings that require matching funds, or "not_required" if they need listings that do not (for example "we cannot provide a match"). Having local match available is not a filter.
+   - postDate and closeDate: withinDays is the number of days in a phrase such as "posted in the last 30 days" or "closing in the next 90 days" (a week is 7 days, a month is 30). from and to are YYYY-MM-DD dates for fixed dates such as "closing before March 1, 2027".
+   - awardFloor, awardCeiling: only when the applicant states a limit on the size of the award itself; use min and max in whole dollars. A project cost, or an amount they plan to request, is not a filter. totalProgramFunding is the size of the whole program's funds (min and max in dollars). expectedAwards is how many awards (min and max).
+   - assistanceListing: an assistance listing number (formerly a CFDA number) such as 20.205. value is the number.
 
 Respond with JSON that matches the provided schema and nothing else.`;
 
@@ -203,7 +245,14 @@ function addTypeTerms(types: ProjectType[], terms: string[]): string[] {
  * is grounded in the applicant's words. On any model failure it falls back to the keyword reader and
  * says so; it never returns invented facts.
  */
-export async function extractProfile(options: { messages: string[]; llm: LlmFn; maxTokens?: number }): Promise<ExtractProfileResult> {
+export async function extractProfile(options: {
+  messages: string[];
+  llm: LlmFn;
+  maxTokens?: number;
+  /** Loads the Simpler.Grants.gov agency list; only called when the model named an agency. */
+  agencies?: () => Promise<AgencyRecord[]>;
+  now?: Date;
+}): Promise<ExtractProfileResult> {
   const { messages } = options;
   let text: string;
   try {
@@ -228,11 +277,25 @@ export async function extractProfile(options: { messages: string[]; llm: LlmFn; 
   } catch {
     return fallback(messages, 'The model returned a profile that could not be read, so a simple keyword reader was used.');
   }
-  const verified = verifyWire(wire, messages);
+  const named = asNamedAgencies(wire);
+  const agencies = named && options.agencies ? await options.agencies().catch(() => []) : undefined;
+  const verified = verifyWire(wire, messages, { agencies, now: options.now });
   return { profile: verified.profile, rejected: verified.rejected, warnings: [], terms: verified.terms };
 }
 
-export function verifyWire(wire: Record<string, unknown>, messages: string[]): { profile: ProjectProfile; rejected: string[]; terms: TermTrace } {
+/** True when the model proposed at least one agency (so the agency list is worth loading). */
+function asNamedAgencies(wire: Record<string, unknown>): boolean {
+  const filters = wire.filters;
+  if (Array.isArray(filters)) return filters.some((f) => (f as { kind?: unknown } | null)?.kind === 'agency');
+  const grouped = (filters ?? {}) as { agencies?: unknown };
+  return Array.isArray(grouped.agencies) && grouped.agencies.length > 0;
+}
+
+export function verifyWire(
+  wire: Record<string, unknown>,
+  messages: string[],
+  options: { agencies?: readonly AgencyRecord[]; now?: Date } = {}
+): { profile: ProjectProfile; rejected: string[]; terms: TermTrace } {
   const keys = userKeys(messages);
   const textKey = keys.join('');
   const rejected: string[] = [];
@@ -285,7 +348,9 @@ export function verifyWire(wire: Record<string, unknown>, messages: string[]): {
     stateName: quotedFact<string>('stateName', wire.stateName, (v) => (typeof v === 'string' && v.trim().length > 0 ? v.trim().slice(0, 100) : null)),
     terms: addTypeTerms(types, groundedTerms),
   };
-  const cleaned = Object.fromEntries(Object.entries(candidate).filter(([, v]) => v !== undefined));
+  const checked = verifyFilters({ wire: wire.filters, quoteOk: (quote) => findQuote(quote, keys), agencies: options.agencies, now: options.now });
+  rejected.push(...checked.rejected);
+  const cleaned = Object.fromEntries(Object.entries({ ...candidate, filters: checked.filters }).filter(([, v]) => v !== undefined));
   const parsed = ProjectProfileSchema.safeParse(cleaned);
   if (!parsed.success) {
     rejected.push('profile: did not fit the expected shape');
@@ -323,7 +388,7 @@ function fallback(messages: string[], warning: string): ExtractProfileResult {
   return { profile, rejected: [], warnings: [warning], terms: codeOnlyTerms(profile) };
 }
 
-/** True when there is enough to run a meaningful search: a real project type or at least one grounded term. */
+/** True when there is enough to run a meaningful search: a real project type, at least one grounded term, or a named filter. */
 export function hasProjectSignal(profile: ProjectProfile): boolean {
-  return profile.projectTypes.some((t) => t.value !== 'other') || profile.terms.length > 0;
+  return profile.projectTypes.some((t) => t.value !== 'other') || profile.terms.length > 0 || namedFilterKeys(profile.filters).length > 0;
 }

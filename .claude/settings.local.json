@@ -4,7 +4,15 @@
       "WebFetch(domain:www.transportation.gov)",
       "WebFetch(domain:catalog.data.gov)",
       "WebFetch(domain:www.grants.gov)",
-      "Skill(claude-api)"
+      "Skill(claude-api)",
+      "Bash(grep -v '^\\\\s*$')",
+      "Bash(curl -sL -A 'Mozilla/5.0' https://api.simpler.grants.gov/openapi.json)",
+      "Bash(python3 -I -c ' *)",
+      "Bash(node -e ' *)",
+      "WebSearch",
+      "WebFetch(domain:wiki.simpler.grants.gov)",
+      "Bash(python3 -)",
+      "Bash(npx tsc *)"
     ]
   }
 }

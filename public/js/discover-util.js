@@ -66,6 +66,20 @@
     return out;
   }
 
+  /**
+   * How a filter row on the results screen reads: where it came from and what happened to it. The server writes the
+   * filters (source and applied); this only turns them into words.
+   */
+  function filterSource(filter) {
+    if (!filter) return { text: '', kind: 'secondary' };
+    if (filter.source === 'words') {
+      return { text: filter.applied === 'relaxed' ? 'From your words. Left out of the fallback search because few listings matched' : 'From your words', kind: 'words' };
+    }
+    if (filter.source === 'choice') return { text: 'Your choice', kind: 'choice' };
+    if (filter.source === 'rule') return { text: 'Default', kind: 'rule' };
+    return { text: 'Not set, so not narrowed', kind: 'none' };
+  }
+
   /** Badge text and kind (a CSS modifier) for an opportunity's status. */
   function statusInfo(item) {
     if (item.historical) return { text: 'Closed or archived (past round)', kind: 'secondary' };
@@ -269,6 +283,7 @@
     MAX_MESSAGES: MAX_MESSAGES,
     formatMoney: formatMoney,
     profileFacts: profileFacts,
+    filterSource: filterSource,
     statusInfo: statusInfo,
     matchInfo: matchInfo,
     metaParts: metaParts,

@@ -36,3 +36,6 @@ coverage/
 data/opportunities/
 *.tmp
 *.zip
+
+# Downloaded Simpler.Grants.gov listings (Grants data page)
+data/catalog/

@@ -7,6 +7,8 @@ const read = (path: string) => readFileSync(join(root, path), 'utf-8');
 
 const index = read('public/index.html');
 const chat = read('public/chat.html');
+const data = read('public/data.html');
+const agencies = read('public/agencies.html');
 
 /** The links inside <nav>...</nav>, as "label -> href". */
 function navLinks(html: string): string[] {
@@ -23,12 +25,23 @@ describe('main navigation', () => {
     expect(navLinks(index)).toEqual(navLinks(chat));
   });
 
-  it('offers Home plus the two chat modes', () => {
+  it('offers Home, the two chat modes and the Grants data page', () => {
     expect(navLinks(chat)).toEqual([
       'Home -> /',
       'Find grants -> /chat.html',
       'Assess a project -> /chat.html?mode=nofo',
+      'Grants data -> /data.html',
     ]);
+  });
+
+  it('is the same on the Grants data page, which marks itself as the current link', () => {
+    expect(navLinks(data)).toEqual(navLinks(chat));
+    expect(data).toContain('<body data-page="data">');
+  });
+
+  it('is the same on the Agencies page, which highlights no link because it is not in the menu', () => {
+    expect(navLinks(agencies)).toEqual(navLinks(chat));
+    expect(agencies).toContain('<body data-page="agencies">');
   });
 
   it('marks each link with a data-nav key that has a matching chat tab', () => {
@@ -49,11 +62,11 @@ describe('main navigation', () => {
 describe('links in the pages', () => {
   const validModes = new Set(['nofo']);
 
-  it('only point at the home page or at chat.html with a known mode', () => {
-    for (const html of [index, chat]) {
+  it('only point at the home page, the Grants data page, the Agencies page or chat.html with a known mode', () => {
+    for (const html of [index, chat, data, agencies]) {
       for (const href of allHrefs(html)) {
         if (href.startsWith('/css/') || href.startsWith('http')) continue;
-        if (href === '/') continue;
+        if (href === '/' || href === '/data.html' || href === '/agencies.html' || href.startsWith('/api/catalog/file/')) continue;
         const url = new URL(href, 'http://localhost');
         expect(url.pathname, href).toBe('/chat.html');
         const mode = url.searchParams.get('mode');
@@ -65,7 +78,7 @@ describe('links in the pages', () => {
   it('no longer reference the removed pages', () => {
     const removed = ['search.html', 'eligibility.html', 'deadlines.html', 'details.html'];
     for (const name of ['chat.js', 'api.js']) expect(existsSync(join(root, 'public/js', name))).toBe(false);
-    const files = ['public/index.html', 'public/chat.html', ...readdirSync(join(root, 'public/js')).map((f) => `public/js/${f}`)];
+    const files = ['public/index.html', 'public/chat.html', 'public/data.html', 'public/agencies.html', ...readdirSync(join(root, 'public/js')).map((f) => `public/js/${f}`)];
     for (const file of files) {
       const text = read(file);
       for (const name of removed) expect(text.includes(name), `${file} mentions ${name}`).toBe(false);

@@ -184,14 +184,14 @@ describe('POST /discover?stream=1 (live progress)', () => {
     expect(types.slice(0, -1).every((t) => t === 'progress' || t === 'console')).toBe(true);
     expect(types[types.length - 1]).toBe('result');
     const ids = streamed.lines.filter((l) => l.type === 'progress').map((l) => l.id);
-    expect(ids).toEqual(expect.arrayContaining(['read', 'understood', 'plan', 'search:open_all', 'rank']));
+    expect(ids).toEqual(expect.arrayContaining(['read', 'understood', 'plan', 'search:keywords', 'rank']));
 
     // The developer console rides the same stream: only a kind and a line of text, never credentials.
     const consoleLines = streamed.lines.filter((l) => l.type === 'console');
     expect(consoleLines.length).toBeGreaterThan(0);
     for (const l of consoleLines) expect(Object.keys(l).sort()).toEqual(['kind', 'text', 'type']);
     expect(consoleLines.map((l) => l.text).join('\n')).toMatch(/POST .*\/v1\/opportunities\/search/);
-    expect(streamed.text).not.toMatch(/test-key|X-API-Key: [^•\s]/);
+    expect(streamed.text).not.toMatch(/test-key|X-API-Key: (?!\$SIMPLER_GRANTS_API_KEY)[^•\s]/);
 
     const plain = await post(`${base}/discover`, say(WILDLIFE));
     const final = streamed.lines[streamed.lines.length - 1].data;
@@ -247,7 +247,7 @@ describe('POST /discover with inspect', () => {
     expect(plain.body.data.inspection).toBeUndefined();
     const inspected = await post(`${base}/discover`, { ...say(WILDLIFE), inspect: true });
     expect(inspected.status).toBe(200);
-    expect(inspected.body.data.inspection.length).toBeGreaterThan(1);
+    expect(inspected.body.data.inspection.length).toBeGreaterThan(0);
     expect(inspected.body.data.inspection[0]).toMatchObject({ ok: true });
     expect(JSON.stringify(inspected.body.data.inspection)).not.toMatch(/test-simpler-key|X-API-Key/i);
   });
@@ -258,7 +258,7 @@ describe('POST /discover with inspect', () => {
     const lines = (await r.text()).split('\n').filter(Boolean).map((l) => JSON.parse(l));
     const last = lines[lines.length - 1];
     expect(last.type).toBe('result');
-    expect(last.data.inspection.length).toBeGreaterThan(1);
+    expect(last.data.inspection.length).toBeGreaterThan(0);
     expect(lines.filter((l) => l.type === 'progress').every((l) => !('inspection' in l))).toBe(true);
   });
 

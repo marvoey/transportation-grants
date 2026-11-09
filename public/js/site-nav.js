@@ -20,7 +20,8 @@
   }
 
   if (!onChatPage) {
-    markCurrent('home');
+    // A page other than chat.html says which link it is: <body data-page="data">. The home page says nothing.
+    markCurrent(document.body.getAttribute('data-page') || 'home');
     return;
   }
 
@@ -33,7 +34,7 @@
 
   links.forEach(function (link) {
     var key = link.getAttribute('data-nav');
-    if (!TAB_IDS[key]) return; // Home is a normal link
+    if (!TAB_IDS[key]) return; // Home and Grants data are normal links
     link.addEventListener('click', function (event) {
       // Let the browser handle new-tab / new-window clicks.
       if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;

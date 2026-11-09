@@ -333,6 +333,8 @@ export interface Config {
   };
   nofo: {
     dataDir: string;
+    /** Where the Grants data page keeps its downloaded listings (git-ignored). */
+    catalogDir: string;
     maxDownloadBytes: number;
     maxPackageBytes: number;
   };

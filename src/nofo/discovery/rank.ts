@@ -1,15 +1,21 @@
 import type { SearchCandidate } from '../simpler/search.js';
 import { simplerOpportunityUrl } from '../simpler/urls.js';
-import { detectProjectTypes } from './profile.js';
+import { detectProjectTypes, hasProjectSignal } from './profile.js';
+import { filtersOf, hasNamedFilters } from './filters.js';
 import { PROJECT_TYPE_LABELS, type DiscoveryApplicantType, type ProjectProfile, type ProjectType, type ScoredListing, type ShortlistItem } from './schemas.js';
 
 /**
  * Transparent ranking. No model is involved: every score comes from a listed signal, and every line
- * shown to the user ("why it may fit", "watch out") is written here from API fields. Applicant type,
- * award size, cost sharing and category are scored, never filtered (see filters.ts for why).
+ * shown to the user ("why it may fit", "watch out") is written here from API fields. Filters the applicant named are sent
+ * to the API (see filters.ts); the signals here also score them, so that when the fallback search leaves an unreliable
+ * filter out, a listing that fits it still ranks higher.
  */
 
 const GENERIC_TERMS = new Set(['infrastructure']);
+
+/** Words that show a listing is about transportation. The project's own word ("bridge") is left out on purpose: it also names research programs. */
+const TRANSPORT_CONTEXT =
+  /\b(transportation|highways?|roads?|roadways?|transit|rail|railroads?|railways?|bus|buses|traffic|airports?|aviation|ports?|freight|bicycles?|pedestrians?|crossings?|corridors?|mobility|vehicles?|motor|streets?)\b/i;
 /** Project types that are a whole mode or topic of their own. Roadway, safety, planning and technology cut across modes, so they are not here. */
 const MODE_SPECIFIC = new Set<ProjectType>(['transit', 'rail', 'freight_port', 'aviation', 'bike_ped', 'wildlife_connectivity']);
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -46,6 +52,12 @@ export interface Ranked {
   modeConflict: boolean;
   /** Every signal that changed the score, in the order it was applied. The points add up to `score`. */
   parts: Array<{ label: string; points: number }>;
+  /**
+   * Whether there is a real reason to show it: a project word matched, it is in a category the applicant named, or the
+   * applicant named filters (every listing the searches returned passed them), or there was nothing to match on at all.
+   * Open status and timing alone are not a reason.
+   */
+  relevant: boolean;
 }
 
 export interface RankOptions {
@@ -62,12 +74,20 @@ export const money = (n: number): string => {
 
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** Every word of the term appears (by its first letters, at a word start) in the text. */
+/**
+ * The word, or a simple form of it (plural, "-ed", "-ing", "resilient" for "resilience"), as a whole word. It is not a
+ * prefix match: that made "transit" find "transition" and "transport" find "transporters".
+ */
+function wordPattern(word: string): string {
+  const w = escapeRe(word);
+  if (/(ce)$/.test(word) && word.length > 5) return `${escapeRe(word.slice(0, -2))}(?:ce|cy|t)`;
+  if (/y$/.test(word) && word.length > 3) return `${escapeRe(word.slice(0, -1))}(?:y|ies)`;
+  return `${w}(?:s|es|ed|ing)?`;
+}
+
+/** Every word of the term appears (as a whole word, in a simple form) in the text. */
 function termHits(term: string, text: string): boolean {
-  return term.split(' ').every((word) => {
-    const stem = word.slice(0, Math.max(4, Math.min(word.length, 6)));
-    return new RegExp(`\\b${escapeRe(stem)}`, 'i').test(text);
-  });
+  return term.split(' ').every((word) => new RegExp(`\\b${wordPattern(word)}\\b`, 'i').test(text));
 }
 
 function parseDay(value: string | null): number | null {
@@ -82,12 +102,15 @@ const isHistorical = (status: string): boolean => status === 'closed' || status 
 export function familyKey(title: string | null): string {
   return (title ?? '')
     .toLowerCase()
-    // "FY25-26", "FYs 2024 through 2026", "Fiscal Years 2024 and 2026": the whole year range goes.
+    // "2025-26", "FYs 2024 through 2026", "Fiscal Years 2024 and 2026": the whole year range goes.
     .replace(/\b(fys?|fiscal years?)\s*'?\d{2,4}(\s*(-|–|through|thru|to|and)\s*(fys?\s*)?'?\d{2,4})*\b/g, ' ')
     .replace(/\b(19|20)\d{2}\b/g, ' ')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
 }
+
+/** With no words and no named filter nothing can be matched on, so every listing is equally (un)related and the list is simply the soonest-closing open ones. */
+const relevant0 = (termMatched: boolean, categoryMatch: boolean, profile: ProjectProfile): boolean => termMatched || categoryMatch || hasNamedFilters(profile) || !hasProjectSignal(profile);
 
 export function scoreCandidate(candidate: SearchCandidate, options: RankOptions): Ranked {
   const { profile, now } = options;
@@ -136,21 +159,35 @@ export function scoreCandidate(candidate: SearchCandidate, options: RankOptions)
     }
   }
 
-  // --- Category (tags are sometimes wrong, so this is a small nudge) -------------------------
+  // --- Category the applicant named (tags are sometimes wrong, so this is a nudge) ------------
   const categories = candidate.fundingCategories;
-  const transportTagged = categories.some((c) => c === 'transportation' || c === 'infrastructure_investment_and_jobs_act');
-  if (transportTagged) {
-    add(8, 'Tagged as a transportation program');
-    why.push('Tagged as a transportation program');
-  } else if (categories.length > 0) {
-    add(-4, 'Tagged for other categories only');
+  const namedFilters = filtersOf(profile);
+  const wantedCategories = namedFilters.fundingCategories.map((c) => c.value as string);
+  const categoryMatch = wantedCategories.length > 0 && categories.some((c) => wantedCategories.includes(c));
+  if (categoryMatch) {
+    add(8, 'In a funding category you named');
+    why.push('In a funding category you named');
   }
+  // The search covers every agency, and a word like "bridge" or "transport" also names research programs. Applicants here
+  // have a transportation project, so a listing tagged as a transportation or infrastructure program is a better fit than
+  // a research listing that merely shares a word. This only ranks; it never removes anything.
+  const transportProject = profile.projectTypes.some((t) => t.value !== 'other');
+  const transportTagged = categories.some((c) => c === 'transportation' || c === 'infrastructure_investment_and_jobs_act');
+  if (transportTagged && !categoryMatch && transportProject) {
+    add(10, 'Tagged as a transportation or infrastructure program');
+    why.push('Tagged as a transportation or infrastructure program');
+  }
+  // A shared word is not enough: "bridge gaps in cancer research" is not a bridge program. For a transportation project
+  // a listing needs a sign of transportation in its tag, or in its title or purpose, to count as a likely match.
+  const transportContext = transportTagged || TRANSPORT_CONTEXT.test(`${title} ${candidate.purpose ?? ''}`);
+  if (transportProject && !transportContext) add(-8, 'Nothing in its title or purpose points to transportation');
 
   // --- Applicant type (soft: large general-purpose programs list only "other") ---------------
   const types = candidate.applicantTypes;
-  const wanted = profile.applicantType ? APPLICANT_API_TYPES[profile.applicantType.value] : [];
-  if (profile.applicantType && wanted.length > 0) {
-    const label = APPLICANT_LABELS[profile.applicantType.value];
+  const namedTypes = namedFilters.applicantTypes.map((t) => t.value as string);
+  const wanted = [...new Set([...(profile.applicantType ? APPLICANT_API_TYPES[profile.applicantType.value] : []), ...namedTypes])];
+  if ((profile.applicantType || namedTypes.length > 0) && wanted.length > 0) {
+    const label = profile.applicantType ? APPLICANT_LABELS[profile.applicantType.value] : 'your type of organization';
     if (types.some((t) => wanted.includes(t))) {
       add(6, 'Lists your applicant type');
       why.push(`Lists ${label} as eligible applicants`);
@@ -206,14 +243,22 @@ export function scoreCandidate(candidate: SearchCandidate, options: RankOptions)
     }
   }
 
-  if (candidate.isCostSharing === true) watch.push('The listing says cost sharing or matching funds are required');
+  if (candidate.isCostSharing === true) {
+    if (namedFilters.costSharing && namedFilters.costSharing.value === false) {
+      add(-6, 'Requires cost sharing, which you said you cannot provide');
+      watch.push('The listing says cost sharing or matching funds are required, and you said you cannot provide a match');
+    } else {
+      watch.push('The listing says cost sharing or matching funds are required');
+    }
+  }
 
   const termsKnown = profile.terms.length > 0;
   // A mode conflict needs a specific (non-generic) term match to stay "likely".
-  const match: Ranked['match'] = termsKnown && termMatched && (modeConflicts.length === 0 || specificMatched) ? 'likely' : 'weaker';
-  if (match === 'weaker' && termsKnown && transportTagged) why.push('No project keyword matched closely; shown because it is a transportation program');
+  const match: Ranked['match'] = termsKnown && termMatched && (modeConflicts.length === 0 || specificMatched) && (!transportProject || transportContext) ? 'likely' : 'weaker';
+  if (match === 'weaker' && relevant0(termMatched, categoryMatch, profile) && score > 0) why.push('No project word matched closely; shown as one of the closest remaining listings');
 
-  return { candidate, score, match, historical, why, watch, family: familyKey(candidate.title), modeConflict: modeConflicts.length > 0, parts };
+  const relevant = relevant0(termMatched, categoryMatch, profile) && (!transportProject || transportContext || hasNamedFilters(profile));
+  return { candidate, score, match, historical, why, watch, family: familyKey(candidate.title), modeConflict: modeConflicts.length > 0, parts, relevant };
 }
 
 /** Scores, folds editions of one program into the best entry, and sorts best first. */
@@ -234,7 +279,8 @@ export function rankCandidates(candidates: SearchCandidate[], options: RankOptio
     )[0];
     return { ...best, otherEditions: group.length - 1 };
   });
-  return folded.sort((a, b) => b.score - a.score || (a.candidate.title ?? '').localeCompare(b.candidate.title ?? ''));
+  const closes = (r: Ranked): number => parseDay(r.candidate.closeDate) ?? Number.MAX_SAFE_INTEGER;
+  return folded.sort((a, b) => b.score - a.score || closes(a) - closes(b) || (a.candidate.title ?? '').localeCompare(b.candidate.title ?? ''));
 }
 
 /** Count of candidates that matched a project term (used to decide whether to widen the search). */
@@ -244,18 +290,13 @@ export const SHORTLIST_MAX = 5;
 export const SHORTLIST_MIN = 4;
 
 /**
- * Up to five entries: every likely match first, then (only to reach four) the closest transportation
- * programs, marked "weaker". Candidates that neither matched a term nor look like transportation
- * programs are left out entirely rather than padding the list.
+ * Up to five entries: every likely match first, then (only to reach four) the best-scoring remaining
+ * listings, marked "weaker". Candidates with a mode conflict or no positive score are left out
+ * entirely rather than padding the list.
  */
 export function selectShortlist(ranked: Array<Ranked & { otherEditions: number }>): ShortlistItem[] {
   const likely = ranked.filter((r) => r.match === 'likely');
-  const weaker = ranked.filter(
-    (r) =>
-      r.match === 'weaker' &&
-      !r.modeConflict &&
-      r.candidate.fundingCategories.some((c) => c === 'transportation' || c === 'infrastructure_investment_and_jobs_act')
-  );
+  const weaker = ranked.filter((r) => r.match === 'weaker' && !r.modeConflict && r.score > 0 && r.relevant);
   const picked = likely.slice(0, SHORTLIST_MAX);
   if (picked.length < SHORTLIST_MIN) picked.push(...weaker.slice(0, SHORTLIST_MIN - picked.length));
   return picked.map(toItem);
@@ -294,13 +335,12 @@ const SCORED_MAX = 200;
 export function describeScored(ranked: Array<Ranked & { otherEditions: number }>, shownIds: ReadonlySet<string>): ScoredListing[] {
   return ranked.slice(0, SCORED_MAX).map((r) => {
     const c = r.candidate;
-    const transport = c.fundingCategories.some((x) => x === 'transportation' || x === 'infrastructure_investment_and_jobs_act');
     const shown = shownIds.has(c.opportunityId);
     let note: string;
     if (shown) note = r.match === 'likely' ? 'Shown' : 'Shown as a weaker match to reach four';
     else if (r.match === 'likely') note = 'A likely match, but outside the best five';
     else if (r.modeConflict) note = 'Left out: a different mode than your project';
-    else if (!transport) note = 'Left out: no project word matched and it is not tagged as a transportation program';
+    else if (!r.relevant || r.score <= 0) note = 'Left out: no project word matched and nothing else counted in its favor';
     else note = 'Left out: enough likely matches were found';
     return {
       opportunityId: c.opportunityId,

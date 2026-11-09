@@ -2,6 +2,7 @@ import type { Attachment, Opportunity } from '../schemas.js';
 import { parseOpportunityId } from '../schemas.js';
 import { SimplerApiError, SimplerGrantsClient } from './client.js';
 import { SimplerDetailResponseSchema, type SimplerOpportunity } from './schemas.js';
+import { AGENCY_LIST_BODY, AGENCY_LIST_PATH, parseAgencyResponse, type AgencyRecord } from './agencies.js';
 import { parseSearchResponse, type SearchRequestBody, type SearchResult } from './search.js';
 
 export interface OpportunityDetail {
@@ -31,7 +32,22 @@ export interface OpportunitySearchSource {
   searchOpportunities(body: SearchRequestBody): Promise<SearchResult>;
 }
 
-export class SimplerOpportunitySource implements OpportunitySource, OpportunitySearchSource {
+/** The whole single-listing record as the API sent it (for the Grants data page), not the mapped subset ingestion uses. */
+export interface OpportunityDetailSource {
+  getRawOpportunity(id: string): Promise<Record<string, unknown>>;
+}
+
+/** The agency list response exactly as the API sent it, for the Agencies page. */
+export interface AgencyRawSource {
+  fetchAgencyListRaw(): Promise<unknown>;
+}
+
+/** The agencies Simpler.Grants.gov knows, so an agency the applicant names can be matched to its filter code. */
+export interface AgencyListSource {
+  listAgencies(): Promise<AgencyRecord[]>;
+}
+
+export class SimplerOpportunitySource implements OpportunitySource, OpportunitySearchSource, AgencyListSource, AgencyRawSource, OpportunityDetailSource {
   constructor(
     private readonly client: SimplerGrantsClient,
     private readonly now: () => Date = () => new Date()
@@ -40,6 +56,15 @@ export class SimplerOpportunitySource implements OpportunitySource, OpportunityS
   async searchOpportunities(body: SearchRequestBody): Promise<SearchResult> {
     const { json } = await this.client.postJson('/v1/opportunities/search', body);
     return parseSearchResponse(json);
+  }
+
+  async fetchAgencyListRaw(): Promise<unknown> {
+    const { json } = await this.client.postJson(AGENCY_LIST_PATH, AGENCY_LIST_BODY);
+    return json;
+  }
+
+  async listAgencies(): Promise<AgencyRecord[]> {
+    return parseAgencyResponse(await this.fetchAgencyListRaw());
   }
 
   get apiBaseUrl(): string {
@@ -58,7 +83,12 @@ export class SimplerOpportunitySource implements OpportunitySource, OpportunityS
     return (await this.getOpportunityWithAttachments(id)).attachments;
   }
 
-  async getOpportunityWithAttachments(id: string): Promise<OpportunityDetail> {
+  /** The validated `data` object of the single-listing response, with every field the API sent (the schemas pass unknown fields through). */
+  async getRawOpportunity(id: string): Promise<Record<string, unknown>> {
+    return (await this.fetchDetail(id)).raw;
+  }
+
+  private async fetchDetail(id: string): Promise<{ raw: SimplerOpportunity; sha256: string; opportunityId: string }> {
     const opportunityId = parseOpportunityId(id);
     const { json, sha256 } = await this.client.getJson(`/v1/opportunities/${encodeURIComponent(opportunityId)}`);
 
@@ -75,6 +105,11 @@ export class SimplerOpportunitySource implements OpportunitySource, OpportunityS
     if (raw.opportunity_id.toLowerCase() !== opportunityId) {
       throw new SimplerApiError('malformed_response', 'Simpler.Grants.gov returned a different opportunity than requested.');
     }
+    return { raw, sha256, opportunityId };
+  }
+
+  async getOpportunityWithAttachments(id: string): Promise<OpportunityDetail> {
+    const { raw, sha256 } = await this.fetchDetail(id);
 
     return {
       opportunity: mapOpportunity(raw, sha256, this.now()),

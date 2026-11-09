@@ -19,6 +19,17 @@ const bridgeLlm = () =>
     terms: ['bridge'],
   });
 
+/** The same bridge project, and the applicant also says they want "a grant", so a second (filters-only) search runs and a fallback search exists. */
+const FILTERED_TEXT = `${BRIDGE_TEXT} We are looking for a grant.`;
+const filteredLlm = () =>
+  profileLlm({
+    projectTypes: [{ type: 'bridge', quote: 'replace a structurally deficient bridge' }],
+    applicantType: { present: true, value: 'state', quote: 'Virginia DOT' },
+    federalAskUsd: { present: true, value: 25_000_000, quote: '$25 million in federal funds' },
+    filters: { fundingInstruments: [{ value: 'grant', quote: 'a grant' }] },
+    terms: ['bridge'],
+  });
+
 describe('guided questions: ask before searching, then always end with a list', () => {
   const fresh = (...contents: string[]) => ({ messages: user(...contents) });
 
@@ -113,23 +124,48 @@ describe('guided questions: ask before searching, then always end with a list', 
 });
 
 describe('search behavior', () => {
-  it('runs the broad open pull and the keyword search, and widens beyond DOT only when too few listings match', async () => {
+  it('searches every agency with one keyword search, and sends no agency filter the applicant did not name', async () => {
     const source = fixtureSearchSource();
     const result = await discoverTurn({ asked: ASKED, messages: user(BRIDGE_TEXT) }, { source, llm: bridgeLlm(), now: NOW });
-    const kinds = source.bodies.map((b) => (b.filters?.top_level_agency ? (b.query ? 'keywords' : 'open_all') : 'beyond_dot'));
-    expect(kinds).toEqual(expect.arrayContaining(['open_all', 'keywords']));
-    // Open DOT listings contain no bridge programs, so the wider search runs.
-    expect(kinds).toContain('beyond_dot');
-    expect(result.searches.map((s) => s.label).join(' ')).toMatch(/any agency/);
+    expect(source.bodies).toHaveLength(1);
+    expect(source.bodies[0].query).toBe('bridge infrastructure transportation');
+    expect(Object.keys(source.bodies[0].filters ?? {})).toEqual(['opportunity_status']);
+    expect(result.searches.map((s) => s.label).join(' ')).not.toMatch(/Department of Transportation/);
   });
 
-  it('does not widen when enough listings already match', async () => {
+  it('adds a filters-only search when a filter is named, and a fallback without the unreliable filters only when too few listings match', async () => {
+    const source = fixtureSearchSource();
+    const result = await discoverTurn({ asked: ASKED, messages: user(FILTERED_TEXT) }, { source, llm: filteredLlm(), now: NOW });
+    const kinds = source.bodies.map((b) => (b.query ? (b.filters?.funding_instrument ? 'keywords' : 'relaxed') : 'filters_only'));
+    expect(kinds).toEqual(expect.arrayContaining(['keywords', 'filters_only']));
+    // The open fixture has no bridge programs, so the fallback runs and leaves the funding instrument out.
+    expect(kinds).toContain('relaxed');
+    expect(result.searches.map((s) => s.label).join(' ')).toMatch(/without 1 filter/);
+    expect(result.appliedFilters!.find((f) => f.id === 'fundingInstrument')).toMatchObject({ value: 'Grant', source: 'words', quotes: ['a grant'], applied: 'relaxed' });
+  });
+
+  it('does not run the fallback when enough listings already match', async () => {
     const many = Array.from({ length: 6 }, (_, i) =>
       makeCandidate({ opportunityId: `5555555${i}-5555-4555-8555-555555555555`, title: `Bridge Program ${String.fromCharCode(65 + i)}` })
     );
     const source = fakeSearchSource(() => ({ candidates: many, totalRecords: many.length, skipped: 0 }));
-    await discoverTurn({ asked: ASKED, messages: user(BRIDGE_TEXT) }, { source, llm: bridgeLlm(), now: NOW });
-    expect(source.bodies.every((b) => b.filters?.top_level_agency)).toBe(true);
+    const result = await discoverTurn({ asked: ASKED, messages: user(FILTERED_TEXT) }, { source, llm: filteredLlm(), now: NOW });
+    expect(source.bodies.every((b) => !b.query || b.filters?.funding_instrument)).toBe(true);
+    expect(result.appliedFilters!.find((f) => f.id === 'fundingInstrument')?.applied).toBe('yes');
+  });
+
+  it('shows the filters that were defined, each with the applicant\'s own words, and "Any" for the rest', async () => {
+    const result = await discoverTurn({ asked: ASKED, messages: user(FILTERED_TEXT) }, { source: fixtureSearchSource(), llm: filteredLlm(), now: NOW });
+    const filters = result.appliedFilters!;
+    expect(filters.map((f) => f.id)).toEqual([
+      'agency', 'status', 'fundingInstrument', 'applicantType', 'fundingCategory', 'costSharing', 'postDate', 'closeDate',
+      'awardFloor', 'awardCeiling', 'totalProgramFunding', 'expectedAwards', 'assistanceListing',
+    ]);
+    expect(filters.find((f) => f.id === 'agency')).toMatchObject({ value: 'Any', source: 'none', applied: 'no' });
+    expect(filters.find((f) => f.id === 'status')).toMatchObject({ source: 'rule', value: 'Forecasted and open' });
+    expect(filters.filter((f) => f.source === 'words').map((f) => f.id)).toEqual(['fundingInstrument']);
+    // Every quote shown is really in what the applicant wrote.
+    for (const f of filters) for (const q of f.quotes) expect(FILTERED_TEXT).toContain(q);
   });
 
   it('includes closed and archived listings only when asked, and labels them historical', async () => {
@@ -194,7 +230,7 @@ describe('failures are visible, not silent', () => {
       if (body.query) throw new Error('boom');
       return fixture.searchOpportunities(body);
     });
-    const result = await discoverTurn({ asked: ASKED, messages: user(BRIDGE_TEXT) }, { source, llm: bridgeLlm(), now: NOW });
+    const result = await discoverTurn({ asked: ASKED, messages: user(FILTERED_TEXT) }, { source, llm: filteredLlm(), now: NOW });
     expect(result.stage).toBe('results');
     expect(result.warnings.join(' ')).toMatch(/search failed/);
   });
@@ -259,7 +295,7 @@ describe('progress events: what the code is really doing', () => {
     const { events, onProgress } = collect();
     await discoverTurn({ asked: ASKED, messages: user(BRIDGE_TEXT) }, { source: fixtureSearchSource(), llm: bridgeLlm(), now: NOW, onProgress });
     expect(ids(events).slice(0, 3)).toEqual(['read', 'understood', 'plan']);
-    expect(ids(events)).toEqual(expect.arrayContaining(['search:open_all', 'search:keywords', 'rank']));
+    expect(ids(events)).toEqual(expect.arrayContaining(['search:keywords', 'rank']));
     // The first search request is sent only after the query has been built.
     const firstSearch = events.findIndex((e) => e.id.startsWith('search:'));
     expect(events.findIndex((e) => e.id === 'plan' && e.status === 'done')).toBeLessThan(firstSearch);
@@ -277,7 +313,7 @@ describe('progress events: what the code is really doing', () => {
     const started = events.find((e) => e.id === 'search:keywords' && e.status === 'running');
     expect(started?.message).toMatch(/Sending a request to Simpler\.Grants\.gov/);
     expect(started?.detail).toMatch(/Search words: bridge/);
-    const done = events.find((e) => e.id === 'search:open_all' && e.status === 'done');
+    const done = events.find((e) => e.id === 'search:keywords' && e.status === 'done');
     expect(done?.message).toMatch(/11 listings/);
     expect(events.find((e) => e.id === 'plan' && e.status === 'done')?.detail).toMatch(/Search words: bridge/);
   });
@@ -290,27 +326,28 @@ describe('progress events: what the code is really doing', () => {
     expect(JSON.stringify(events)).not.toMatch(/Virginia|structurally deficient/);
   });
 
-  it('reports a widening search only when it happens', async () => {
+  it('reports a fallback search only when it happens', async () => {
     const wide = collect();
-    await discoverTurn({ asked: ASKED, messages: user(BRIDGE_TEXT) }, { source: fixtureSearchSource(), llm: bridgeLlm(), now: NOW, onProgress: wide.onProgress });
-    expect(ids(wide.events)).toContain('widen');
-    expect(wide.events.find((e) => e.id === 'search:beyond_dot')?.message).toMatch(/Simpler\.Grants\.gov/);
+    await discoverTurn({ asked: ASKED, messages: user(FILTERED_TEXT) }, { source: fixtureSearchSource(), llm: filteredLlm(), now: NOW, onProgress: wide.onProgress });
+    expect(ids(wide.events)).toContain('relax');
+    expect(wide.events.find((e) => e.id === 'relax' && e.status === 'running')?.message).toMatch(/without these filters: funding instrument/);
+    expect(wide.events.find((e) => e.id === 'search:relaxed')?.message).toMatch(/Simpler\.Grants\.gov/);
 
     const many = Array.from({ length: 6 }, (_, i) => makeCandidate({ opportunityId: `6666666${i}-6666-4666-8666-666666666666`, title: `Bridge Program ${i}` }));
     const narrow = collect();
     await discoverTurn(
-      { asked: ASKED, messages: user(BRIDGE_TEXT) },
-      { source: fakeSearchSource(() => ({ candidates: many, totalRecords: 6, skipped: 0 })), llm: bridgeLlm(), now: NOW, onProgress: narrow.onProgress }
+      { asked: ASKED, messages: user(FILTERED_TEXT) },
+      { source: fakeSearchSource(() => ({ candidates: many, totalRecords: 6, skipped: 0 })), llm: filteredLlm(), now: NOW, onProgress: narrow.onProgress }
     );
-    expect(ids(narrow.events)).not.toContain('widen');
+    expect(ids(narrow.events)).not.toContain('relax');
   });
 
   it('marks a failed search as failed, and says a cached result was reused', async () => {
     const fixture = fixtureSearchSource();
     const failing = collect();
     await discoverTurn(
-      { asked: ASKED, messages: user(BRIDGE_TEXT) },
-      { source: fakeSearchSource(async (b) => (b.query ? Promise.reject(new Error('boom')) : fixture.searchOpportunities(b))), llm: bridgeLlm(), now: NOW, onProgress: failing.onProgress }
+      { asked: ASKED, messages: user(FILTERED_TEXT) },
+      { source: fakeSearchSource(async (b) => (b.query ? Promise.reject(new Error('boom')) : fixture.searchOpportunities(b))), llm: filteredLlm(), now: NOW, onProgress: failing.onProgress }
     );
     expect(failing.events.find((e) => e.id === 'search:keywords' && e.status === 'failed')?.message).toMatch(/failed and was skipped/);
 
@@ -318,7 +355,7 @@ describe('progress events: what the code is really doing', () => {
     await discoverTurn({ asked: ASKED, messages: user(BRIDGE_TEXT) }, { source: fixtureSearchSource(), llm: bridgeLlm(), now: NOW, cache });
     const second = collect();
     await discoverTurn({ asked: ASKED, messages: user(BRIDGE_TEXT) }, { source: fixtureSearchSource(), llm: bridgeLlm(), now: NOW, cache, onProgress: second.onProgress });
-    expect(second.events.find((e) => e.id === 'search:open_all' && e.status === 'done')?.message).toMatch(/^Reused a recent result/);
+    expect(second.events.find((e) => e.id === 'search:keywords' && e.status === 'done')?.message).toMatch(/^Reused a recent result/);
   });
 
   it('stops after reading and understanding when it has to ask a question', async () => {
@@ -387,7 +424,7 @@ describe('inspecting the Simpler.Grants.gov traffic', () => {
       if (body.query) throw new Error('internal detail');
       return fixture.searchOpportunities(body);
     });
-    const result = await discoverTurn({ asked: ASKED, messages: user(BRIDGE_TEXT), inspect: true }, { source, llm: bridgeLlm(), now: NOW });
+    const result = await discoverTurn({ asked: ASKED, messages: user(FILTERED_TEXT), inspect: true }, { source, llm: filteredLlm(), now: NOW });
     const failed = result.inspection!.find((i) => !i.ok);
     expect(failed).toBeDefined();
     expect(failed!.response).toBeNull();
@@ -445,7 +482,8 @@ describe('developer console lines', () => {
     expect(built).toBeGreaterThan(-1);
     expect(sent).toBeGreaterThan(built);
     expect(answered).toBeGreaterThan(sent);
-    expect(text).toMatch(/\+ filters\.top_level_agency = \{"one_of":\["DOT"\]\}/);
+    expect(text).toMatch(/\+ filters\.opportunity_status = \{"one_of":\["posted","forecasted"\]\}/);
+    expect(text).not.toMatch(/filters\.top_level_agency/);
     expect(text).toMatch(/\+ query_operator = "OR"/);
     expect(text).toMatch(/total_records: \d+ · returned: \d+/);
     expect(text).toMatch(/\$ rank \d+ unique listings/);
@@ -470,8 +508,8 @@ describe('developer console lines', () => {
     const fixture = fixtureSearchSource();
     const failing = collectConsole();
     await discoverTurn(
-      { asked: ASKED, messages: user(BRIDGE_TEXT) },
-      { source: fakeSearchSource(async (b) => (b.query ? Promise.reject(new Error('boom')) : fixture.searchOpportunities(b))), llm: bridgeLlm(), now: NOW, onConsole: failing.onConsole }
+      { asked: ASKED, messages: user(FILTERED_TEXT) },
+      { source: fakeSearchSource(async (b) => (b.query ? Promise.reject(new Error('boom')) : fixture.searchOpportunities(b))), llm: filteredLlm(), now: NOW, onConsole: failing.onConsole }
     );
     expect(failing.lines.some((l) => l.kind === 'error' && /\[keywords\] failed/.test(l.text))).toBe(true);
 
@@ -509,10 +547,10 @@ describe('the API call and the plain-language explanation', () => {
   it('returns every request that was made, with all parameters and no key, once the questions are done', async () => {
     const result = await discoverTurn({ asked: ASKED, messages: user(BRIDGE_TEXT) }, { source: fixtureSearchSource(), llm: bridgeLlm(), now: NOW, apiBaseUrl: 'https://api.example.test' });
     expect(result.stage).toBe('results');
-    expect(result.apiCalls!.map((c) => c.planId)).toEqual(expect.arrayContaining(['open_all', 'keywords']));
+    expect(result.apiCalls!.map((c) => c.planId)).toEqual(['keywords']);
     const keywords = result.apiCalls!.find((c) => c.planId === 'keywords')!;
     expect(keywords.url).toBe('https://api.example.test/v1/opportunities/search');
-    expect(keywords.body).toMatchObject({ query: 'bridge', query_operator: 'OR', filters: { top_level_agency: { one_of: ['DOT'] } }, pagination: { page_size: 25 } });
+    expect(keywords.body).toMatchObject({ query: 'bridge infrastructure transportation', query_operator: 'OR', filters: { opportunity_status: { one_of: ['posted', 'forecasted'] } }, pagination: { page_size: 100 } });
     expect(keywords.curl).toMatch(/\$SIMPLER_GRANTS_API_KEY/);
     expect(JSON.stringify(result.apiCalls)).not.toMatch(/test-key/);
   });
@@ -561,12 +599,13 @@ describe('the build trace in the result', () => {
     expect(asking.trace).toBeUndefined();
   });
 
-  it('says a keyword reader was used when there is no model, and a widened search when it happened', async () => {
+  it('says a keyword reader was used when there is no model, and a fallback search when it happened', async () => {
     const none = await discoverTurn({ asked: ASKED, messages: user('We need to replace a bridge') }, { source: fixtureSearchSource(), llm: null, now: NOW });
     expect(none.trace!.steps[1].title).toMatch(/keyword reader/);
-    const wide = await discoverTurn({ asked: ASKED, messages: user(BRIDGE_TEXT) }, { source: fixtureSearchSource(), llm: bridgeLlm(), now: NOW });
+    const wide = await discoverTurn({ asked: ASKED, messages: user(FILTERED_TEXT) }, { source: fixtureSearchSource(), llm: filteredLlm(), now: NOW });
     const searches = wide.trace!.steps.find((s) => s.title === 'Code chose which searches to run')!;
-    expect(searches.items!.some((i) => i.startsWith('beyond_dot'))).toBe(wide.apiCalls!.some((c) => c.planId === 'beyond_dot'));
+    expect(searches.items!.some((i) => i.startsWith('relaxed'))).toBe(wide.apiCalls!.some((c) => c.planId === 'relaxed'));
+    expect(wide.apiCalls!.some((c) => c.planId === 'relaxed')).toBe(true);
   });
 });
 

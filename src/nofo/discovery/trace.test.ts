@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { codeOnlyTerms, verifyWire } from './profile.js';
-import { primaryPlans, wideningPlan } from './filters.js';
+import { primaryPlans, relaxedPlan } from './filters.js';
 import { buildTrace, type TraceInput } from './trace.js';
 import type { ProjectProfile } from './schemas.js';
 
@@ -26,7 +26,8 @@ const make = (over: Partial<TraceInput> = {}): TraceInput => {
     terms: verified.terms,
     plans: primaryPlans(profile, { includeHistorical: false }),
     includeHistorical: false,
-    widenedAfterLikely: null,
+    relaxedAfterLikely: null,
+    relaxedFilters: [],
     minimumLikely: 4,
     ...over,
   };
@@ -38,8 +39,8 @@ describe('where each search word came from (verifyWire)', () => {
     expect(terms.proposed).toEqual(['bridge', 'airport']);
     expect(terms.kept).toEqual(['bridge']);
     expect(terms.dropped).toEqual(['airport']);
-    expect(terms.addedByCode).toEqual(['infrastructure']);
-    expect(profile.terms).toEqual(['bridge', 'infrastructure']);
+    expect(terms.addedByCode).toEqual(['infrastructure', 'transportation']);
+    expect(profile.terms).toEqual(['bridge', 'infrastructure', 'transportation']);
   });
 
   it('says every word was code\'s own when no model read the text', () => {
@@ -68,13 +69,13 @@ describe('the build trace', () => {
     const items = buildTrace(make()).steps[3].items!.join('\n');
     expect(items).toMatch(/The model proposed: “bridge”, “airport”/);
     expect(items).toMatch(/Dropped, because they are not in your words: “airport”/);
-    expect(items).toMatch(/Added by code from its word list.*“infrastructure”/);
+    expect(items).toMatch(/Added by code from its word list.*“infrastructure”, “transportation”/);
   });
 
   it('shows the exact query and says what the 100-character limit cost', () => {
     const profile: ProjectProfile = { projectTypes: [], terms: ['a'.repeat(38), 'b'.repeat(38), 'c'.repeat(38)] };
     const plans = primaryPlans(profile, { includeHistorical: false });
-    const step = buildTrace(make({ profile, plans, terms: codeOnlyTerms(profile) })).steps[5];
+    const step = buildTrace(make({ profile, plans, terms: codeOnlyTerms(profile) })).steps.find((s) => s.title === 'Code built the query string')!;
     expect(step.items![0]).toContain('query = ');
     expect(step.items!.join('\n')).toMatch(/Left out to stay under 100 characters: “c{38}”/);
   });
@@ -88,25 +89,54 @@ describe('the build trace', () => {
     expect(trace.parameters.some((p) => p.parameter === 'query')).toBe(false);
   });
 
-  it('explains a widened search with the count that triggered it, and a historical one with the checkbox', () => {
+  it('explains a fallback search with the count that triggered it and the filters it left out, and a historical one with the checkbox', () => {
     const base = make();
-    const plans = [...base.plans, wideningPlan(base.profile, { includeHistorical: false })!];
-    const wide = buildTrace(make({ plans, widenedAfterLikely: 2 })).steps.find((s) => s.title === 'Code chose which searches to run')!;
-    expect(wide.detail).toMatch(/Only 2 listings matched your words \(fewer than 4\)/);
-    expect(wide.items!.join('\n')).toMatch(/beyond_dot/);
+    const profile: ProjectProfile = {
+      ...base.profile,
+      filters: { agencies: [], fundingInstruments: [], applicantTypes: [{ value: 'county_governments', quote: 'a county' }], fundingCategories: [], assistanceListings: [] },
+    };
+    const plans = [...primaryPlans(profile, { includeHistorical: false }), relaxedPlan(profile, { includeHistorical: false })!];
+    const relaxed = buildTrace(make({ profile, plans, relaxedAfterLikely: 2, relaxedFilters: ['eligibility'] })).steps.find((s) => s.title === 'Code chose which searches to run')!;
+    expect(relaxed.detail).toMatch(/Only 2 listings matched your words \(fewer than 4\)/);
+    expect(relaxed.detail).toMatch(/without these filters.*eligibility/);
+    expect(relaxed.items!.join('\n')).toMatch(/relaxed/);
     const hist = buildTrace(make({ includeHistorical: true, plans: primaryPlans(base.profile, { includeHistorical: true }) }));
-    expect(hist.steps.find((s) => s.title === 'Code applied fixed rules for the filters')!.items!.join('\n')).toMatch(/you ticked/);
+    expect(hist.steps.find((s) => s.title === 'Code turned the filters you named into search filters')!.items!.join('\n')).toMatch(/you ticked/);
     expect(hist.parameters.some((p) => p.origin === 'choice')).toBe(true);
+  });
+
+  it('shows each named filter with the applicant\'s own words, and says when none were named', () => {
+    const none = buildTrace(make()).steps.find((s) => s.title === 'Code turned the filters you named into search filters')!;
+    expect(none.items!.join('\n')).toMatch(/No filters were named, so every agency is searched/);
+    const profile: ProjectProfile = {
+      ...make().profile,
+      filters: {
+        agencies: [{ value: { code: 'AAA', name: 'Department of Example', level: 'top' }, quote: 'the Department of Example' }],
+        fundingInstruments: [],
+        applicantTypes: [],
+        fundingCategories: [],
+        assistanceListings: [],
+        costSharing: { value: false, quote: 'we cannot provide a match' },
+      },
+    };
+    const named = buildTrace(make({ profile, plans: primaryPlans(profile, { includeHistorical: false }) }));
+    const items = named.steps.find((s) => s.title === 'Code turned the filters you named into search filters')!.items!.join('\n');
+    expect(items).toContain('Agency: Department of Example (AAA) — your words: “the Department of Example”');
+    expect(items).toContain('Cost sharing: not required — your words: “we cannot provide a match”');
+    const agency = named.parameters.find((p) => p.parameter === 'filters.top_level_agency')!;
+    expect(agency).toMatchObject({ origin: 'words', value: '{"one_of":["AAA"]}' });
   });
 
   it('lists every parameter of every request with its real value and where it came from', () => {
     const { parameters } = buildTrace(make());
     const query = parameters.find((p) => p.call === 'keywords' && p.parameter === 'query')!;
     expect(query.origin).toBe('words');
-    expect(JSON.parse(query.value)).toBe('bridge infrastructure');
-    expect(parameters.find((p) => p.call === 'open_all' && p.parameter === 'filters.top_level_agency')).toMatchObject({ origin: 'rule', value: '{"one_of":["DOT"]}' });
-    expect(parameters.filter((p) => p.call === 'open_all').map((p) => p.parameter)).toEqual([
-      'filters.top_level_agency', 'filters.opportunity_status', 'pagination.page_size', 'pagination.sort_order',
+    expect(JSON.parse(query.value)).toBe('bridge infrastructure transportation');
+    // Nothing was named, so the only filter is the status default and no agency is assumed.
+    expect(parameters.some((p) => p.parameter === 'filters.top_level_agency')).toBe(false);
+    expect(parameters.find((p) => p.call === 'keywords' && p.parameter === 'filters.opportunity_status')).toMatchObject({ origin: 'rule', value: '{"one_of":["posted","forecasted"]}' });
+    expect(parameters.filter((p) => p.call === 'keywords').map((p) => p.parameter)).toEqual([
+      'filters.opportunity_status', 'query', 'query_operator', 'pagination.page_size', 'pagination.sort_order',
     ]);
     for (const p of parameters) expect(p.why.length).toBeGreaterThan(5);
   });

@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Agency list - GrantFlow</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/theme-afs.css">
+  <link rel="stylesheet" href="/css/catalog.css">
+</head>
+<body data-page="agencies">
+  <header>
+    <div class="container">
+      <h1><a href="/" class="brand-link"><img src="/img/logos/accenture-logo.svg" alt="Accenture" width="122" height="32"><span class="brand-product">Grant<span class="brand-flow">Flow</span></span></a></h1>
+      <nav aria-label="Main">
+        <ul>
+          <li><a href="/" data-nav="home">Home</a></li>
+          <li><a href="/chat.html" data-nav="find">Find grants</a></li>
+          <li><a href="/chat.html?mode=nofo" data-nav="nofo">Assess a project</a></li>
+          <li><a href="/data.html" data-nav="data">Grants data</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="container">
+      <h2 class="data-title">The agency list</h2>
+      <p class="data-lead">Simpler.Grants.gov filters grants by an agency <em>code</em> (for example <code>DOT-FHWA</code>), but people write agency <em>names</em> ("FHWA", "Federal Highway Administration"). Find grants therefore asks the API for its list of agencies and matches the name to a code. This page makes that same call and explains what comes back.</p>
+
+      <p id="agMessage" class="data-message" role="status" aria-live="polite" hidden></p>
+
+      <section aria-labelledby="agCallTitle">
+        <h3 id="agCallTitle" class="data-h3">1. Make the call</h3>
+        <p class="data-lead">One request, no search words, no filters. It asks for the first page of up to 5,000 agencies, which is more than exist, so one page holds all of them. The call needs the server's Simpler.Grants.gov key; the key is never sent to your browser.</p>
+        <div class="data-actions data-actions--page">
+          <button id="agGo" type="button" class="btn btn-primary">Call the API</button>
+          <button id="agRefresh" type="button" class="btn btn-secondary" hidden>Call again</button>
+        </div>
+      </section>
+
+      <div id="agResult" aria-live="polite"></div>
+    </div>
+  </main>
+
+  <script src="/js/site-nav.js"></script>
+  <script src="/js/catalog-util.js"></script>
+  <script src="/js/agencies.js"></script>
+</body>
+</html>

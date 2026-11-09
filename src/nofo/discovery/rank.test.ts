@@ -116,6 +116,24 @@ describe('selectShortlist', () => {
     expect(likelyCount(rankCandidates(openResult().candidates, { profile: EMPTY_PROFILE, now: NOW }))).toBe(0);
   });
 
+  it('with nothing to match on, lists the soonest-closing listings first', () => {
+    const soon = makeCandidate({ opportunityId: 'a'.repeat(8) + '-0000-4000-8000-000000000001', title: 'Zeta Program', closeDate: '2026-12-01' });
+    const late = makeCandidate({ opportunityId: 'a'.repeat(8) + '-0000-4000-8000-000000000002', title: 'Alpha Program', closeDate: '2027-06-01' });
+    const ranked = rankCandidates([late, soon], { profile: EMPTY_PROFILE, now: NOW });
+    expect(ranked.map((r) => r.candidate.title)).toEqual(['Zeta Program', 'Alpha Program']);
+  });
+
+  it('shows the closest listings as "weaker" when filters were named but no word matched them', () => {
+    const profile: ProjectProfile = {
+      projectTypes: [],
+      terms: [],
+      filters: { agencies: [], fundingInstruments: [{ value: 'grant', quote: 'a grant' }], applicantTypes: [], fundingCategories: [], assistanceListings: [] },
+    };
+    const list = shortlistFor(profile, openResult().candidates);
+    expect(list.length).toBeGreaterThan(0);
+    expect(list.every((s) => s.match === 'weaker')).toBe(true);
+  });
+
   it('dedupes the same opportunity returned by two searches', () => {
     const c = makeCandidate({ title: 'Bridge Program' });
     const ranked = rankCandidates([c, { ...c }, { ...c }], { profile: bridge, now: NOW });
@@ -165,5 +183,76 @@ describe('scored listings (the "all listings and their scores" box)', () => {
     expect(scored.filter((s) => s.shown).map((s) => s.opportunityId).sort()).toEqual(shortlist.map((s) => s.opportunityId).sort());
     for (const row of scored.filter((s) => !s.shown)) expect(row.note).toMatch(/^(Left out|A likely match)/);
     for (const row of scored) expect(row.simplerUrl).toBe(`https://simpler.grants.gov/opportunity/${row.opportunityId}`);
+  });
+});
+
+describe('signals from the filters the applicant named', () => {
+  const withFilters = (filters: Partial<NonNullable<ProjectProfile['filters']>>): ProjectProfile => ({
+    ...bridge,
+    filters: { agencies: [], fundingInstruments: [], applicantTypes: [], fundingCategories: [], assistanceListings: [], ...filters },
+  });
+  const parts = (profile: ProjectProfile, candidate = makeCandidate({ title: 'Bridge Program' })) => scoreCandidate(candidate, { profile, now: NOW }).parts.map((p) => p.label);
+
+  it('adds a category signal only when the applicant named that category, not for the kind of project', () => {
+    const tagged = makeCandidate({ title: 'Bridge Program', fundingCategories: ['transportation'] });
+    expect(parts(bridge, tagged)).not.toContain('In a funding category you named');
+    expect(parts(withFilters({ fundingCategories: [{ value: 'transportation', quote: 'transportation funding' }] }), tagged)).toContain('In a funding category you named');
+    const otherTag = makeCandidate({ title: 'Bridge Program', fundingCategories: ['health'] });
+    expect(parts(withFilters({ fundingCategories: [{ value: 'transportation', quote: 'transportation funding' }] }), otherTag)).not.toContain('In a funding category you named');
+  });
+
+  it('scores a named applicant type, even when the single applicant fact was not read', () => {
+    const profile: ProjectProfile = { ...withFilters({ applicantTypes: [{ value: 'county_governments', quote: 'a county' }] }), applicantType: undefined };
+    const county = makeCandidate({ title: 'Bridge Program', applicantTypes: ['county_governments'] });
+    expect(parts(profile, county)).toContain('Lists your applicant type');
+  });
+
+  it('penalizes a listing that requires cost sharing when the applicant said they cannot provide a match', () => {
+    const profile = withFilters({ costSharing: { value: false, quote: 'we cannot provide a match' } });
+    const needsMatch = makeCandidate({ title: 'Bridge Program', isCostSharing: true });
+    expect(parts(profile, needsMatch)).toContain('Requires cost sharing, which you said you cannot provide');
+    expect(parts(bridge, needsMatch)).not.toContain('Requires cost sharing, which you said you cannot provide');
+  });
+
+  it('ranks a transportation-tagged listing higher for a transportation project, because the search covers every agency', () => {
+    const tagged = makeCandidate({ title: 'Bridge Program', fundingCategories: ['transportation'] });
+    const untagged = makeCandidate({ title: 'Bridge Program', fundingCategories: ['energy'] });
+    const a = scoreCandidate(tagged, { profile: bridge, now: NOW });
+    const b = scoreCandidate(untagged, { profile: bridge, now: NOW });
+    expect(a.score).toBeGreaterThan(b.score);
+    expect(a.parts.map((p) => p.label)).toContain('Tagged as a transportation or infrastructure program');
+    // The tag is never a reason to show a listing on its own: it only ranks.
+    expect(b.parts.map((p) => p.label)).not.toContain('Tagged as a transportation or infrastructure program');
+  });
+
+  it('does not call a listing a likely match for sharing a word with the project, without a sign of transportation', () => {
+    const research = makeCandidate({ title: 'Utilizing a Biospecimen Resource to Bridge Gaps in Cancer Research', purpose: 'Supports cancer research.', fundingCategories: ['health'] });
+    const ranked = scoreCandidate(research, { profile: bridge, now: NOW });
+    expect(ranked.match).toBe('weaker');
+    expect(ranked.parts.map((p) => p.label)).toContain('Nothing in its title or purpose points to transportation');
+    const program = makeCandidate({ title: 'Bridge Replacement Program', purpose: 'Funds highway bridges.', fundingCategories: ['health'] });
+    expect(scoreCandidate(program, { profile: bridge, now: NOW }).match).toBe('likely');
+  });
+
+  it('keeps a no-transportation-sign listing out of the list, even to reach four', () => {
+    const research = makeCandidate({ title: 'Utilizing a Biospecimen Resource to Bridge Gaps in Cancer Research', purpose: 'Supports cancer research.', fundingCategories: ['health'] });
+    expect(selectShortlist(rankCandidates([research], { profile: bridge, now: NOW }))).toEqual([]);
+  });
+});
+
+describe('matching a project word in a listing', () => {
+  const transit: ProjectProfile = { projectTypes: [{ value: 'transit', quote: 'bus' }], terms: ['transit', 'resilience'] };
+  const labels = (title: string, purpose = '') => scoreCandidate(makeCandidate({ title, purpose }), { profile: transit, now: NOW }).parts.map((p) => p.label);
+
+  it('matches whole words and simple forms, not the start of a longer word', () => {
+    expect(labels('Transit Capital Grants')).toContain('“transit” in the title');
+    expect(labels('Public Transits Study')).toContain('“transit” in the title');
+    expect(labels('Career Transition Award for Researchers')).not.toContain('“transit” in the title');
+    expect(labels('Mood Changes during the Menopause Transition')).not.toContain('“transit” in the title');
+  });
+
+  it('matches "resilient" for "resilience" and the other way round for words ending in "ce"', () => {
+    expect(labels('Resilient Communities Program')).toContain('“resilience” in the title');
+    expect(labels('Climate Resilience Program')).toContain('“resilience” in the title');
   });
 });

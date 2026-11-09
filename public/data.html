@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Grants data - GrantFlow</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/theme-afs.css">
+  <link rel="stylesheet" href="/css/catalog.css">
+</head>
+<body data-page="data">
+  <header>
+    <div class="container">
+      <h1><a href="/" class="brand-link"><img src="/img/logos/accenture-logo.svg" alt="Accenture" width="122" height="32"><span class="brand-product">Grant<span class="brand-flow">Flow</span></span></a></h1>
+      <nav aria-label="Main">
+        <ul>
+          <li><a href="/" data-nav="home">Home</a></li>
+          <li><a href="/chat.html" data-nav="find">Find grants</a></li>
+          <li><a href="/chat.html?mode=nofo" data-nav="nofo">Assess a project</a></li>
+          <li><a href="/data.html" data-nav="data">Grants data</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="container">
+      <h2 class="data-title">Grants data</h2>
+      <p class="data-lead">Download every open and forecasted listing from Simpler.Grants.gov, then see what the data is really like: what is filled in, what is empty, which listings have documents attached and what can mislead. Closed and archived listings are not included.</p>
+
+      <p id="dataMessage" class="data-message" role="status" aria-live="polite" hidden></p>
+
+      <section aria-labelledby="downloadTitle">
+        <h3 id="downloadTitle" class="data-h3">Download</h3>
+        <p class="data-lead">Each listing is fetched on its own, because only that request returns the documents attached to it. What is saved is the JSON the API sends, with the large application-form definitions removed. The documents themselves are not downloaded. A download saves a copy on this server and never changes the copy already there until it finishes.</p>
+        <div id="dataCards" class="card-grid"></div>
+        <div class="data-actions data-actions--page">
+          <button id="dataCancel" type="button" class="btn btn-secondary" hidden>Cancel</button>
+        </div>
+      </section>
+
+      <section aria-labelledby="statsTitle">
+        <h3 id="statsTitle" class="data-h3">Statistics</h3>
+        <div id="statsRoot" aria-live="polite"></div>
+      </section>
+
+      <section aria-labelledby="schemaTitle">
+        <h3 id="schemaTitle" class="data-h3">The shape of a listing (JSON Schema)</h3>
+        <div class="data-tabs" role="group" aria-label="Which schema to show">
+          <button type="button" class="data-tab" id="schemaTabData" aria-pressed="true">From the downloaded data</button>
+          <button type="button" class="data-tab" id="schemaTabFull" aria-pressed="false">Full single listing (API's own schema)</button>
+        </div>
+        <p id="schemaLead" class="data-lead"></p>
+        <div id="schemaRoot"></div>
+      </section>
+
+      <section aria-labelledby="listingsTitle">
+        <h3 id="listingsTitle" class="data-h3">Listings and their documents</h3>
+        <div id="listingsRoot" aria-live="polite"></div>
+      </section>
+
+      <p class="data-note">Also see <a href="/agencies.html">the agency list</a>: the API call Find grants uses to turn an agency name into a code, explained.</p>
+
+      <section aria-labelledby="notTitle">
+        <h3 id="notTitle" class="data-h3">What is not in this data</h3>
+        <ul class="data-facts data-facts--plain">
+          <li>Closed and archived listings. Only the open and forecasted ones are kept.</li>
+          <li>The documents themselves. Only the list of what is attached is saved (name, description, type, size and link), not the files.</li>
+          <li>The application-form definitions inside each listing's application windows. They are very large and are removed from the saved copy.</li>
+          <li>Anything about whether a listing suits a particular project. These are counts over the data, not advice.</li>
+        </ul>
+      </section>
+    </div>
+  </main>
+
+  <script src="/js/site-nav.js"></script>
+  <script src="/js/catalog-util.js"></script>
+  <script src="/js/catalog.js"></script>
+</body>
+</html>

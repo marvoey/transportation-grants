@@ -234,3 +234,24 @@ describe('inspection helpers', () => {
     expect(D.buildRequest(messages, { inspect: false })).toEqual({ messages });
   });
 });
+
+describe('filterSource', () => {
+  const row = (over: Record<string, unknown>) => ({ id: 'x', label: 'X', value: 'v', source: 'none', quotes: [], applied: 'no', ...over });
+
+  it('says where a filter came from, in plain words', () => {
+    expect(D.filterSource(row({ source: 'words', applied: 'yes' }))).toEqual({ text: 'From your words', kind: 'words' });
+    expect(D.filterSource(row({ source: 'choice', applied: 'yes' }))).toEqual({ text: 'Your choice', kind: 'choice' });
+    expect(D.filterSource(row({ source: 'rule', applied: 'yes' }))).toEqual({ text: 'Default', kind: 'rule' });
+    expect(D.filterSource(row({ source: 'none' }))).toEqual({ text: 'Not set, so not narrowed', kind: 'none' });
+  });
+
+  it('says so when the fallback search left a filter out', () => {
+    const src = D.filterSource(row({ source: 'words', applied: 'relaxed' }));
+    expect(src.kind).toBe('words');
+    expect(src.text).toMatch(/Left out of the fallback search because few listings matched/);
+  });
+
+  it('copes with a missing filter', () => {
+    expect(D.filterSource(undefined)).toEqual({ text: '', kind: 'secondary' });
+  });
+});

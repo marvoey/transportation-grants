@@ -69,11 +69,21 @@ NOFO mean for us, what information is missing, and what should we investigate be
 4. Applicant assessment and follow-up questions (`assessTurn` in `src/nofo/service.ts`; `npm run nofo:assess -- <uuid> --say "..."`)
 5. Chat integration and browser demo
 6. Project-description-first "Find grants" flow (`npm run nofo:find -- "<description>"`,
-   `POST /api/nofo/discover`, `POST /api/nofo/prepare`). Filter rules: hard-filter only on
-   reliable fields (DOT agency, status, project-term query); applicant type, award size, cost
-   sharing and funding category are scored in code, not filtered, because upstream metadata is
-   often null or `other` (BUILD lists applicant type `other`). Ranking and the "why it may fit"
-   text are written by code, not a model. The one model-written piece is the short plain-language
+   `POST /api/nofo/discover`, `POST /api/nofo/prepare`). Filter rules (changed 2026-11-07): the
+   search starts from **all agencies**, not DOT. Every Simpler.Grants.gov filter the API accepts
+   (agency and sub-agency, status, funding instrument, applicant type, funding category, cost
+   sharing, posted and closing dates, award floor and ceiling, estimated program funding, expected
+   number of awards, assistance listing number) is set only from what the applicant said, and each
+   carries a verbatim quote that code verified against the applicant's own words (numbers and dates
+   must be in the quote; an agency must resolve to a code in the API's agency list, which is never
+   hardcoded). Nothing is inferred from the kind of project, and the federal request is never turned
+   into an award filter. Status defaults to open (posted, forecasted); history is a checkbox. Named
+   filters are hard filters, except that fields known to be unreliable on real listings (applicant
+   type, category, funding instrument, cost sharing, award and program-funding ranges) are left out
+   of a fallback search when fewer than four listings match; the screen and the trace say which. An
+   applicant type filter also lets through listings that list only `other` or `unrestricted` (BUILD
+   lists `other`). The results screen shows the filters with their quotes. Ranking and the "why it
+   may fit" text are written by code, not a model. The one model-written piece is the short plain-language
    explanation of the search shown after the questions: it is built from the applicant's words, the
    exact request and the counts, checked in code (no links, markup or eligibility claims), labelled
    as model-written, and replaced by a code template if it fails the checks.
@@ -112,6 +122,16 @@ Rules:
   completeness, readiness or competitiveness. Do not treat conditional requirements as universal.
 - Flag ambiguous federal requirements for human review. Do not resolve them silently.
 - Label all output preliminary. Fail visibly and conservatively when evidence is missing.
+
+## Grants data page (data profiling, outside the assessment evidence chain)
+`/data.html` downloads every open and forecasted Simpler.Grants.gov listing into the git-ignored `data/catalog/listings/` and shows
+measured statistics and a listing table (`src/nofo/catalog/*`, `/api/catalog/*`). It pages the search API only to get the listing IDs, then
+makes one `GET /v1/opportunities/{id}` call per listing (the only call that returns the `attachments` list and the `competitions`) and saves
+each response as one JSON line, with the large application-form definitions removed. The documents themselves are never downloaded. The
+daily file (`POST /v1/extracts`) is no longer used: it has no attachments. It is for understanding the data, not for findings about a
+project. Closed and archived listings are not kept. The API key goes only to the API host. Downloads are limited (one at a time, a wait
+between starts and between requests, a size cap per listing and for the file). "Name mentions NOFO" is a file-name match, not a document
+type (the API has none). See `docs/SIMPLER_GRANTS_API_DATA.md` section 11.
 
 ## Data and secrets
 - `SIMPLER_GRANTS_API_KEY` lives in the local `.env` only. Never commit, log or echo it, and never

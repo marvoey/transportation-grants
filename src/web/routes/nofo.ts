@@ -7,7 +7,9 @@ import { assessTurn, AssessmentError } from '../../nofo/service.js';
 import { FactsError } from '../../nofo/assessment/facts.js';
 import { createInterpretCache, type InterpretCache } from '../../nofo/assessment/interpret.js';
 import { createDiscoveryLlm, createSearchSource, isSearchConfigured } from '../../nofo/discovery/default-source.js';
+import { AgencyDirectory } from '../../nofo/discovery/agencies.js';
 import { SearchCache } from '../../nofo/discovery/search.js';
+import type { AgencyListSource } from '../../nofo/simpler/source.js';
 import { DiscoverInputSchema, UserMessagesSchema } from '../../nofo/discovery/schemas.js';
 import { describeProject } from '../../nofo/discovery/describe.js';
 import { DiscoveryError, discoverTurn } from '../../nofo/discovery/service.js';
@@ -152,6 +154,12 @@ export function createNofoRouter(deps: NofoRouterDeps = {}): Router {
   const searchCache = new SearchCache();
   let defaultSource: OpportunitySearchSource | undefined;
   const searchSource = (): OpportunitySearchSource => deps.searchSource ?? (defaultSource ??= createSearchSource());
+  // Matches an agency the applicant names to its filter code; only when the search source can list agencies.
+  let agencyDirectory: AgencyDirectory | undefined;
+  const agencies = (): AgencyDirectory | undefined => {
+    const source = searchSource() as Partial<AgencyListSource>;
+    return typeof source.listAgencies === 'function' ? (agencyDirectory ??= new AgencyDirectory(source as AgencyListSource)) : undefined;
+  };
 
   const prepareLimit = deps.limits?.preparePerWindow ?? 6;
   const recent = deps.recent ?? new RecentOpportunities();
@@ -242,7 +250,7 @@ export function createNofoRouter(deps: NofoRouterDeps = {}): Router {
       const llm = deps.llm ?? (modelConfigured() ? createDiscoveryLlm() : null);
 
       const run = async (onProgress?: (event: ProgressEvent) => void, onConsole?: ConsoleFn) => {
-        const result = await discoverTurn(req.body, { source: searchSource(), llm, cache: searchCache, onProgress, onConsole, apiBaseUrl: getConfig().simpler.baseUrl }).catch((e) => { throw translate(e); });
+        const result = await discoverTurn(req.body, { source: searchSource(), llm, cache: searchCache, agencies: agencies(), onProgress, onConsole, apiBaseUrl: getConfig().simpler.baseUrl }).catch((e) => { throw translate(e); });
         // Which listed opportunities can be opened in the Assess tab right now (extracted requirements exist here).
         const ready = new Set(
           (await listOpportunities(store()).catch(() => [])).filter((o) => o.requirements.ready).map((o) => o.opportunityId)

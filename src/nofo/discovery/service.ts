@@ -4,7 +4,9 @@ import { buildLines, describeApiCall, profileLines, requestLines, responseLines 
 import { explainSearch } from './explain.js';
 import type { LlmFn } from '../llm.js';
 import type { OpportunitySearchSource } from '../simpler/source.js';
-import { primaryPlans, wideningPlan, type SearchPlan } from './filters.js';
+import type { AgencyDirectory } from './agencies.js';
+import { describeFilters } from './applied-filters.js';
+import { droppedFilters, hasNamedFilters, primaryPlans, relaxedPlan, type SearchPlan } from './filters.js';
 import { codeOnlyTerms, extractProfile, hasProjectSignal, keywordProfile, type TermTrace } from './profile.js';
 import { buildTrace } from './trace.js';
 import { describeScored, likelyCount, money, rankCandidates, selectShortlist, SHORTLIST_MIN } from './rank.js';
@@ -39,6 +41,8 @@ export interface DiscoverDeps {
   llm?: LlmFn | null;
   now?: () => Date;
   cache?: SearchCache;
+  /** The Simpler.Grants.gov agency list, used to match an agency the applicant names. Without it, a named agency is discarded. */
+  agencies?: AgencyDirectory;
   /**
    * Called as each step really starts and finishes, so a screen can say what the code is doing. A callback
    * that throws never affects the result.
@@ -207,7 +211,7 @@ export async function discoverTurn(rawInput: unknown, deps: DiscoverDeps): Promi
   let termTrace: TermTrace;
   if (deps.llm) {
     emit({ id: 'read', status: 'running', message: 'Sending your description to the language model to pick out the project facts…' });
-    const extracted = await extractProfile({ messages, llm: deps.llm });
+    const extracted = await extractProfile({ messages, llm: deps.llm, agencies: deps.agencies ? () => deps.agencies!.all() : undefined, now });
     profile = extracted.profile;
     rejected = extracted.rejected;
     termTrace = extracted.terms;
@@ -222,7 +226,7 @@ export async function discoverTurn(rawInput: unknown, deps: DiscoverDeps): Promi
     emit({ id: 'read', status: 'running', message: 'Reading your description for project keywords…' });
     profile = keywordProfile(messages);
     termTrace = codeOnlyTerms(profile);
-    warnings.push('No language model is configured, so a simple keyword reader was used. Results may be less precise.');
+    warnings.push('No language model is configured, so a simple keyword reader was used. It reads the project type only, so none of your filters were read. Results may be less precise.');
     emit({ id: 'read', status: 'done', message: 'Read your description with the keyword reader (no language model is configured).' });
   }
 
@@ -261,14 +265,15 @@ export async function discoverTurn(rawInput: unknown, deps: DiscoverDeps): Promi
   }
 
   const planOptions = { includeHistorical };
-  emit({ id: 'plan', status: 'running', message: 'Building the search from your project…' });
+  emit({ id: 'plan', status: 'running', message: 'Building the searches from your project and the filters you named…' });
   const plans: SearchPlan[] = primaryPlans(profile, planOptions);
   const hasWords = plans.some((p) => p.body.query);
+  const named = hasNamedFilters(profile);
   emit({
     id: 'plan',
     status: 'done',
     message: `Built ${plans.length} search${plans.length === 1 ? '' : 'es'}: ${plans.map((p) => p.label).join('; ')}`,
-    detail: hasWords ? `Search words: ${profile.terms.join(', ')}` : 'No project words to search for, so only the broad pull will run.',
+    detail: `${hasWords ? `Search words: ${profile.terms.join(', ')}.` : 'No project words to search for.'} ${named ? 'Filters named: see the filters list.' : 'No filters were named, so every agency is searched.'}`,
   });
   for (const plan of plans) buildLines(plan, log, false);
   const hooks = searchHooks(emit, log, baseUrl);
@@ -285,17 +290,24 @@ export async function discoverTurn(rawInput: unknown, deps: DiscoverDeps): Promi
   emit({ id: 'rank', status: 'running', message: `Scoring ${uniqueCount()} unique listings against your project (project words, applicant type, award size, timing)…` });
   let ranked = rankCandidates(mergeCandidates(all), { profile, now });
 
-  // Widen beyond DOT only when too few listings matched the project's words.
-  let widenedAfterLikely: number | null = null;
+  // Fallback: when too few listings matched the project's words, search again without the filters whose data is
+  // often blank or "other" (applicant type, category, cost sharing, award size...). Said on screen and in the trace.
+  let relaxedAfterLikely: number | null = null;
+  let relaxedFilters: string[] = [];
   if (ready && likelyCount(ranked) < SHORTLIST_MIN) {
-    const widening = wideningPlan(profile, planOptions);
-    if (widening) {
-      widenedAfterLikely = likelyCount(ranked);
-      buildLines(widening, log, false);
-      emit({ id: 'widen', status: 'running', message: `Only ${likelyCount(ranked)} listing${likelyCount(ranked) === 1 ? '' : 's'} matched your words, so I am widening the search beyond DOT…` });
-      const extra = await runPlans(deps.source, [widening], deps.cache, hooks, inspect);
-      emit({ id: 'widen', status: extra[0].error ? 'failed' : 'done', message: extra[0].error ? 'The wider search failed and was skipped.' : 'The wider search is finished.' });
-      if (extra[0].error) warnings.push(`The wider search failed and was skipped: ${extra[0].error}`);
+    const relaxing = relaxedPlan(profile, planOptions);
+    if (relaxing) {
+      relaxedAfterLikely = likelyCount(ranked);
+      relaxedFilters = droppedFilters(profile);
+      buildLines(relaxing, log, false);
+      emit({
+        id: 'relax',
+        status: 'running',
+        message: `Only ${likelyCount(ranked)} listing${likelyCount(ranked) === 1 ? '' : 's'} matched your words, so I am searching again without these filters: ${relaxedFilters.join(', ')}…`,
+      });
+      const extra = await runPlans(deps.source, [relaxing], deps.cache, hooks, inspect);
+      emit({ id: 'relax', status: extra[0].error ? 'failed' : 'done', message: extra[0].error ? 'The search without those filters failed and was skipped.' : 'The search without those filters is finished.' });
+      if (extra[0].error) warnings.push(`The search without some filters failed and was skipped: ${extra[0].error}`);
       all = [...all, ...extra];
       emit({ id: 'rank', status: 'running', message: `Scoring ${uniqueCount()} unique listings against your project…` });
       ranked = rankCandidates(mergeCandidates(all), { profile, now });
@@ -325,7 +337,7 @@ export async function discoverTurn(rawInput: unknown, deps: DiscoverDeps): Promi
       examined,
       shownTitles: shortlist.map((s) => s.title),
       includeHistorical,
-      widened: all.some((o) => o.plan.id === 'beyond_dot'),
+      relaxed: relaxedFilters,
     },
     deps.llm
   );
@@ -342,7 +354,7 @@ export async function discoverTurn(rawInput: unknown, deps: DiscoverDeps): Promi
       ? `I checked ${examined} listings and none looked like a match for this project.`
       : `I checked ${examined} open listings and none looked like a match for this project. You can include closed and archived opportunities to see past programs.`;
   } else if (!ready) {
-    summary = `I could not tell the project type from what you wrote, so these are the closest open transportation programs I found (${examined} listings checked). Tell me more about the project to narrow them.`;
+    summary = `I could not tell the project type from what you wrote, and you did not name a filter, so these are open opportunities from every agency, soonest deadline first (${examined} listings checked). Tell me more about the project to narrow them.`;
   } else {
     const weaker = shortlist.length - likely;
     summary =
@@ -360,6 +372,7 @@ export async function discoverTurn(rawInput: unknown, deps: DiscoverDeps): Promi
     questions: refinementQuestions(profile, messages.length, forced, asked),
     shortlist,
     searches: describeSearches(all),
+    appliedFilters: describeFilters({ profile, includeHistorical, relaxed: relaxedFilters }),
     summary,
     warnings,
     includeHistorical,
@@ -372,7 +385,8 @@ export async function discoverTurn(rawInput: unknown, deps: DiscoverDeps): Promi
       terms: termTrace,
       plans: all.map((o) => o.plan),
       includeHistorical,
-      widenedAfterLikely,
+      relaxedAfterLikely,
+      relaxedFilters,
       minimumLikely: SHORTLIST_MIN,
     }),
     scored: describeScored(ranked, new Set(shortlist.map((s) => s.opportunityId))),

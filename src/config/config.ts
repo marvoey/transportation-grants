@@ -68,6 +68,7 @@ export function loadConfig(): Config {
     },
     nofo: {
       dataDir: process.env.NOFO_DATA_DIR || 'data/opportunities',
+      catalogDir: process.env.CATALOG_DATA_DIR || 'data/catalog',
       maxDownloadBytes: intEnv('NOFO_MAX_DOWNLOAD_BYTES', 50 * 1024 * 1024),
       maxPackageBytes: intEnv('NOFO_MAX_PACKAGE_BYTES', 200 * 1024 * 1024),
     },

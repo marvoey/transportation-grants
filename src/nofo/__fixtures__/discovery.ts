@@ -77,6 +77,8 @@ export interface ProfileWire {
   federalAskUsd?: { present: boolean; value: number; quote: string };
   totalCostUsd?: { present: boolean; value: number; quote: string };
   stateName?: { present: boolean; value: string; quote: string };
+  /** The filters the model proposes (see PROFILE_JSON_SCHEMA). Missing means none. */
+  filters?: Record<string, unknown>;
   terms?: string[];
 }
 

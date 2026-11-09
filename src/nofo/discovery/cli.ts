@@ -4,7 +4,7 @@
  *
  *   npm run nofo:find -- "<project description>" [--say "<follow-up>"]... [--historical] [--guided]
  *
- * Prints what was understood, which Simpler.Grants.gov searches ran, and the shortlist. Each --say adds
+ * Prints what was understood (including the filters you named, with your own words), which Simpler.Grants.gov searches ran, and the shortlist. Each --say adds
  * another applicant message (the conversation so far). --historical also searches closed and archived
  * opportunities. By default the CLI always searches (it has no way to remember which questions it
  * asked); --guided runs the same question policy as the web page.
@@ -13,6 +13,7 @@
 import { GrantServerError } from '../../types/index.js';
 import { LlmError } from '../llm.js';
 import { SimplerApiError } from '../simpler/client.js';
+import { AgencyDirectory } from './agencies.js';
 import { createDiscoveryLlm, createSearchSource } from './default-source.js';
 import { PROJECT_TYPE_LABELS } from './schemas.js';
 import { DiscoveryError, discoverTurn } from './service.js';
@@ -55,7 +56,10 @@ async function main(argv: string[]): Promise<number> {
         includeHistorical: args.historical,
         forceResults: !args.guided,
       },
-      { source: createSearchSource(), llm, cache: new SearchCache() }
+      (() => {
+        const source = createSearchSource();
+        return { source, llm, cache: new SearchCache(), agencies: new AgencyDirectory(source) };
+      })()
     );
 
     console.log(`PRELIMINARY. Stage: ${result.stage}${llm ? '' : '  (no model configured: keyword reader)'}`);
@@ -67,6 +71,14 @@ async function main(argv: string[]): Promise<number> {
     console.log(`  federal ask   : ${p.federalAskUsd ? money(p.federalAskUsd.value) : 'unknown'}`);
     console.log(`  total cost    : ${p.totalCostUsd ? money(p.totalCostUsd.value) : 'unknown'}`);
     console.log(`  search terms  : ${p.terms.join(', ') || '(none)'}`);
+
+    if (result.appliedFilters) {
+      console.log('\nFilters (Simpler.Grants.gov):');
+      for (const f of result.appliedFilters) {
+        const from = f.source === 'words' ? `your words: ${f.quotes.map((q) => `"${q}"`).join(', ')}` : f.source === 'rule' ? 'default' : f.source === 'choice' ? 'your choice' : 'not set';
+        console.log(`  ${f.label.padEnd(32)} ${f.value}  [${from}${f.applied === 'relaxed' ? '; left out of the fallback search' : ''}]`);
+      }
+    }
 
     if (result.searches.length > 0) {
       console.log('\nSearches run:');

@@ -304,3 +304,8 @@ header .brand-flow { color: var(--afs-purple); }
 .tray--dev .tray-tab[data-on="true"]::after { background: var(--afs-purple); }
 
 input[type="checkbox"], input[type="radio"] { accent-color: var(--afs-purple-800); }
+
+/* Find grants filters: the ones named in the applicant's words get the brand accent. */
+.find-filter { border-color: var(--afs-line); background: var(--afs-surface-2); }
+.find-filter-words { border-left-color: var(--afs-purple); }
+.find-filter-choice, .find-filter-rule { border-left-color: var(--afs-line); }
