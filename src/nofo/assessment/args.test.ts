@@ -6,7 +6,7 @@ const UUID = '11111111-1111-4111-8111-111111111111';
 describe('parseAssessArgs', () => {
   it('reads the UUID, several --say messages in order, and the facts file', () => {
     expect(parseAssessArgs([UUID, '--say', 'first', '--say', 'second', '--facts-file', 'f.json'])).toEqual({
-      positional: [UUID], say: ['first', 'second'], factsFile: 'f.json', help: false,
+      positional: [UUID], say: ['first', 'second'], factsFile: 'f.json', stateFile: null, help: false,
     });
   });
   it('finds the UUID wherever it is, and does not mistake option values for it', () => {

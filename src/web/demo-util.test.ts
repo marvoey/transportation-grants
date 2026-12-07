@@ -98,7 +98,7 @@ describe('prepareStateAt', () => {
     expect(U.prepareStateAt(U.INGEST_MS + 1, UUID, final, start).status).toBe('extracting');
     const done = U.prepareStateAt(U.INGEST_MS + U.EXTRACT_MS, UUID, final, start);
     expect(done).toMatchObject({ status: 'ready', requirements: 42, partial: false });
-    expect(done.finishedAt).toBe('2026-11-11T10:00:12.000Z');
+    expect(done.finishedAt).toBe(new Date(Date.parse(start) + U.INGEST_MS + U.EXTRACT_MS).toISOString());
   });
   it('still reports ready when no final state was recorded', () => {
     expect(U.prepareStateAt(99999, UUID, null, null).status).toBe('ready');
@@ -267,9 +267,9 @@ describe('demo mode: the scripted prepare job', () => {
     expect((await get()).status).toBe('idle'); // nothing started yet
     const started = await get({ method: 'POST', body: JSON.stringify({ opportunityId: UUID }) });
     expect(started).toMatchObject({ opportunityId: UUID, status: 'ingesting' });
-    clock.value += 6000;
+    clock.value += U.INGEST_MS + 1;
     expect((await get()).status).toBe('extracting');
-    clock.value += 7000;
+    clock.value += U.EXTRACT_MS;
     expect(await get()).toMatchObject({ status: 'ready', requirements: 42 });
     expect(page.calls.map((c) => c.url)).toEqual(['/demo/demo-run.json']); // no real prepare job
   });

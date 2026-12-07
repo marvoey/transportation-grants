@@ -19,6 +19,15 @@ const bridgeLlm = () =>
     terms: ['bridge'],
   });
 
+/** Project type and applicant are known but the federal request is not, so the request question is still due. */
+const NO_REQUEST_TEXT = 'Virginia DOT wants to replace a structurally deficient bridge.';
+const noRequestLlm = () =>
+  profileLlm({
+    projectTypes: [{ type: 'bridge', quote: 'replace a structurally deficient bridge' }],
+    applicantType: { present: true, value: 'state', quote: 'Virginia DOT' },
+    terms: ['bridge'],
+  });
+
 describe('guided questions: ask before searching, then always end with a list', () => {
   const fresh = (...contents: string[]) => ({ messages: user(...contents) });
 
@@ -93,11 +102,14 @@ describe('guided questions: ask before searching, then always end with a list', 
 
   it('says it still needs more on a repeat round, and a question that was skipped is not asked again', async () => {
     const source = fixtureSearchSource();
-    const again = await discoverTurn(fresh('We need money for a project', 'It is a good one'), { source, llm: null, now: NOW });
+    // The project type is known (the first branch of the summary is "I need to know what kind of project"), the applicant and request are not.
+    const llm = profileLlm({ projectTypes: [{ type: 'bridge', quote: 'bridge' }], terms: ['bridge'] });
+    const messages = user('We have a bridge to replace', 'The bridge is in poor shape');
+    const again = await discoverTurn({ messages }, { source, llm, now: NOW });
     expect(again.stage).toBe('ask');
     expect(again.summary).toMatch(/still need a little more/);
-    expect(again.questions.map((q) => q.id)).toEqual(['projectType', 'applicant']);
-    const skipped = await discoverTurn({ messages: user('We need money for a project', 'It is a good one'), asked: ['projectType', 'applicant'] }, { source, llm: null, now: NOW });
+    expect(again.questions.map((q) => q.id)).toEqual(['applicant', 'request']);
+    const skipped = await discoverTurn({ messages, asked: ['applicant'] }, { source, llm, now: NOW });
     expect(skipped.questions.map((q) => q.id)).toEqual(['request']);
   });
 
@@ -124,7 +136,7 @@ describe('guided questions: ask before searching, then always end with a list', 
     expect(guidedQuestions(EMPTY_PROFILE, 1, true)).toEqual([]);
     expect(refinementQuestions(EMPTY_PROFILE, 1, false)).toEqual([]);
     expect(refinementQuestions(EMPTY_PROFILE, 1, true)).toHaveLength(2);
-    expect(refinementQuestions(EMPTY_PROFILE, 3, true)).toEqual([]);
+    expect(refinementQuestions(EMPTY_PROFILE, MAX_USER_MESSAGES, true)).toEqual([]);
   });
 });
 
@@ -234,7 +246,7 @@ describe('output contract', () => {
     const result = await discoverTurn({ asked: ASKED, messages: user(BRIDGE_TEXT) }, { source: fixtureSearchSource(), llm: bridgeLlm(), now: NOW });
     expect(result.preliminary).toBe(true);
     expect(result.disclaimer).toMatch(/not an eligibility determination/);
-    expect(result.summary).toMatch(/^I checked \d+ listings? and am showing /);
+    expect(result.summary).toMatch(/^I checked \d+ listings?(, best fit to your project first\.| and am showing )/);
   });
 
   it('rejects invalid input', async () => {
@@ -440,7 +452,7 @@ describe('developer console lines', () => {
   it('shows the profile and a draft of the search while it waits for answers, and sends nothing', async () => {
     const c = collectConsole();
     const source = fixtureSearchSource();
-    const result = await discoverTurn({ messages: user(BRIDGE_TEXT) }, { source, llm: bridgeLlm(), now: NOW, onConsole: c.onConsole });
+    const result = await discoverTurn({ messages: user(NO_REQUEST_TEXT) }, { source, llm: noRequestLlm(), now: NOW, onConsole: c.onConsole });
     expect(result.stage).toBe('ask');
     expect(source.bodies).toHaveLength(0);
     const text = c.text();
@@ -528,7 +540,7 @@ describe('the API call and the plain-language explanation', () => {
     expect(result.apiCalls!.map((c) => c.planId)).toEqual(expect.arrayContaining(['open_all', 'keywords']));
     const keywords = result.apiCalls!.find((c) => c.planId === 'keywords')!;
     expect(keywords.url).toBe('https://api.example.test/v1/opportunities/search');
-    expect(keywords.body).toMatchObject({ query: 'bridge', query_operator: 'OR', filters: { top_level_agency: { one_of: ['DOT'] } }, pagination: { page_size: 25 } });
+    expect(keywords.body).toMatchObject({ query: 'bridge infrastructure', query_operator: 'OR', filters: { top_level_agency: { one_of: ['DOT'] } }, pagination: { page_size: 25 } });
     expect(keywords.curl).toMatch(/\$SIMPLER_GRANTS_API_KEY/);
     expect(JSON.stringify(result.apiCalls)).not.toMatch(/test-key/);
   });
@@ -547,7 +559,7 @@ describe('the API call and the plain-language explanation', () => {
   });
 
   it('gives neither while questions are still being asked', async () => {
-    const result = await discoverTurn({ messages: user(BRIDGE_TEXT) }, { source: fixtureSearchSource(), llm: bridgeLlm(), now: NOW });
+    const result = await discoverTurn({ messages: user(NO_REQUEST_TEXT) }, { source: fixtureSearchSource(), llm: noRequestLlm(), now: NOW });
     expect(result.stage).toBe('ask');
     expect(result.apiCalls).toBeUndefined();
     expect(result.explanation).toBeUndefined();
@@ -573,7 +585,8 @@ describe('the build trace in the result', () => {
     const result = await discoverTurn({ asked: ASKED, messages: user(BRIDGE_TEXT) }, { source: fixtureSearchSource(), llm: bridgeLlm(), now: NOW });
     expect(result.trace!.steps[1].actor).toBe('model');
     expect(result.trace!.parameters.some((p) => p.call === 'keywords' && p.parameter === 'query')).toBe(true);
-    const asking = await discoverTurn({ messages: user(BRIDGE_TEXT) }, { source: fixtureSearchSource(), llm: bridgeLlm(), now: NOW });
+    const asking = await discoverTurn({ messages: user(NO_REQUEST_TEXT) }, { source: fixtureSearchSource(), llm: noRequestLlm(), now: NOW });
+    expect(asking.stage).toBe('ask');
     expect(asking.trace).toBeUndefined();
   });
 

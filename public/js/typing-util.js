@@ -74,8 +74,9 @@
       var scale = cap / total;
       delays = delays.map(function (d) { return d * scale; });
     }
-    // Hundredths of a millisecond: whole milliseconds would round a fast long text's 0.7 ms delays up and break the cap.
-    return delays.map(function (d) { return Math.max(0.01, Math.round(d * 100) / 100); });
+    // Hundredths of a millisecond, rounded down: whole milliseconds would round a fast long text's 0.7 ms delays up and break
+    // the cap, and rounding to the nearest hundredth could still add a fraction of a millisecond over it.
+    return delays.map(function (d) { return Math.max(0.01, Math.floor(d * 100) / 100); });
   }
 
   root.TypingUtil = { schedule: schedule, MAX_TOTAL_MS: MAX_TOTAL_MS };

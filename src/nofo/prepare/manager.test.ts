@@ -147,6 +147,7 @@ describe('safeguards', () => {
     hold.open();
     await settled(h.manager, A);
     expect((await h.manager.start(B)).status).toBe('ingesting');
+    await settled(h.manager, B); // the job runs in the background: let it finish before the temp folder is removed
   });
 
   it('returns the running job when the same opportunity is requested again, without a second run', async () => {
@@ -174,6 +175,7 @@ describe('safeguards', () => {
     await expect(h.manager.start(B)).rejects.toMatchObject({ code: 'DAILY_LIMIT' });
     now = new Date('2026-11-06T00:30:00Z');
     expect((await h.manager.start(B)).status).toBe('ingesting');
+    await settled(h.manager, B);
   });
 
   it('does not count an already-prepared opportunity against the daily limit', async () => {
@@ -181,6 +183,7 @@ describe('safeguards', () => {
     await writeReqs(h.store, A);
     await h.manager.start(A);
     expect((await h.manager.start(B)).status).toBe('ingesting');
+    await settled(h.manager, B);
   });
 
   it('refusals are PrepareError instances the route can translate', async () => {

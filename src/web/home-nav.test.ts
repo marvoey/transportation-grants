@@ -52,7 +52,7 @@ describe('links in the pages', () => {
   it('only point at the home page or at chat.html with a known mode', () => {
     for (const html of [index, chat]) {
       for (const href of allHrefs(html)) {
-        if (href.startsWith('/css/') || href.startsWith('http')) continue;
+        if (href.startsWith('/css/') || href.startsWith('/favicon.ico') || href.startsWith('http')) continue;
         if (href === '/') continue;
         const url = new URL(href, 'http://localhost');
         expect(url.pathname, href).toBe('/chat.html');

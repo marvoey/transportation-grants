@@ -58,7 +58,7 @@ function facetsOf(raw: unknown): Facets {
 
 const sum = (counts: Record<string, number> | undefined, keys: string[]): number => keys.reduce((n, k) => n + (counts?.[k] ?? 0), 0);
 
-/** The top-level agency of an agency code such as "DOT-FHWA" (or "EPA" on its own). */
+/** The top-level agency of an agency code such as "DOT-XYZ" (or "EPA" on its own). */
 export const topLevelOf = (agencyCode: string): string => agencyCode.split('-')[0];
 
 /** Asks Simpler.Grants.gov four small questions (one result each) and turns the answers into the numbers above. */

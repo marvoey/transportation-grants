@@ -57,11 +57,11 @@ describe('describeDownloaded', () => {
     const s = await store();
     await writePackage(s, [
       { doc: pdfDoc(DOC_ID, PAGE_TEXTS), manifest: { processing: PARSED(PAGE_TEXTS.length) } },
-      { doc: htmlDoc(GUIDANCE_ID, [{ id: 's1', heading: 'Template', text: 'fill in this template please' }]), manifest: { title: 'Application template', fileName: 'template.docx', detectedType: 'zip', processing: { status: 'parsed', processorId: 'test', processorVersion: '1', sections: 1 } } },
+      { doc: htmlDoc(GUIDANCE_ID, [{ id: 's1', heading: 'Template', text: 'fill in this template please' }]), manifest: { sha256: 'b'.repeat(64), title: 'Application template', fileName: 'template.docx', detectedType: 'zip', processing: { status: 'parsed', processorId: 'test', processorVersion: '1', sections: 1 } } },
     ]);
     const d = (await describeDownloaded(s, OPP_A))!;
     const word = d.documents.find((x) => x.format === 'Word')!;
-    expect(word).toMatchObject({ pages: null, words: 4, role: 'guidance', parsed: true });
+    expect(word).toMatchObject({ pages: null, words: 5, role: 'guidance', parsed: true }); // "fill in this template please"
     expect(d.totalPages).toBe(PAGE_TEXTS.length);
   });
 

@@ -4,6 +4,7 @@ import type { AddressInfo } from 'net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WCPP_ID, fixtureSearchSource, profileLlm } from '../../nofo/__fixtures__/discovery.js';
 import { RULEBOOK, reqFile } from '../../nofo/__fixtures__/assessment.js';
+import { GUIDED_QUESTION_IDS } from '../../nofo/discovery/schemas.js';
 import { makeOpportunity, tmpStore } from '../../nofo/__fixtures__/helpers.js';
 import { PrepareManager } from '../../nofo/prepare/manager.js';
 import { RecentOpportunities } from '../../nofo/prepare/recent.js';
@@ -37,6 +38,16 @@ async function start(options: { hold?: Promise<void>; dailyLimit?: number; deps?
     if (step === 'ingest' && options.hold) await options.hold;
     if (step === 'extract') {
       await t.store.writeOpportunity(id, makeOpportunity({ opportunityId: id }));
+      // The real ingest step writes the package manifest, and a package is only listed (and ready to assess) once it has one.
+      await t.store.writeManifest(id, {
+        schemaVersion: 1,
+        opportunityId: id,
+        retrievedAt: '2026-01-01T00:00:00Z',
+        lastCheckedAt: '2026-01-01T00:00:00Z',
+        coverage: { status: 'none', reasons: [], completenessNote: 'Test package.' },
+        documents: [],
+        potentialMissingSources: [],
+      });
       await t.store.writeRequirements(id, reqFile(RULEBOOK, { opportunityId: id }));
     }
     return { exitCode: 0, timedOut: false, errorLine: null };
@@ -75,7 +86,8 @@ const get = async (url: string) => {
   const r = await fetch(url);
   return { status: r.status, body: (await r.json()) as any };
 };
-const search = (base: string) => post(`${base}/discover`, { messages: [{ role: 'user', content: 'Our county wants a wildlife overpass on a rural highway.' }] });
+// Every guided question counts as already asked, so the search runs and shows a list (the page does the same with "Search now").
+const search = (base: string) => post(`${base}/discover`, { messages: [{ role: 'user', content: 'Our county wants a wildlife overpass on a rural highway.' }], asked: [...GUIDED_QUESTION_IDS] });
 
 async function until(base: string, id: string, done: (status: string) => boolean) {
   for (let i = 0; i < 400; i++) {

@@ -5,6 +5,7 @@ import { INTERPRET_SYSTEM_PROMPT } from '../assessment/interpret.js';
 import { REPLY_SYSTEM_PROMPT } from '../assessment/reply.js';
 import { DETAIL_SYSTEM_PROMPT } from '../assessment/detail-questions.js';
 import { ANSWERS_SYSTEM_PROMPT } from '../assessment/answers.js';
+import { SUGGEST_SYSTEM_PROMPT } from '../assessment/suggest.js';
 import type { FactKey, ProjectFacts } from '../assessment/schemas.js';
 import { DOC_ID, llmResult, scriptedLlm, type ScriptedLlm } from './extraction.js';
 import { OPP_A } from './helpers.js';
@@ -160,3 +161,4 @@ export const isFactsCall = (call: LlmCall): boolean => call.system === FACTS_SYS
 export const isReplyCall = (call: LlmCall): boolean => call.system === REPLY_SYSTEM_PROMPT;
 export const isDetailCall = (call: LlmCall): boolean => call.system === DETAIL_SYSTEM_PROMPT;
 export const isAnswersCall = (call: LlmCall): boolean => call.system === ANSWERS_SYSTEM_PROMPT;
+export const isSuggestCall = (call: LlmCall): boolean => call.system === SUGGEST_SYSTEM_PROMPT;

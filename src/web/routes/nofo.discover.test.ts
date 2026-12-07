@@ -221,7 +221,7 @@ describe('POST /discover?stream=1 (live progress)', () => {
     expect(consoleLines.length).toBeGreaterThan(0);
     for (const l of consoleLines) expect(Object.keys(l).sort()).toEqual(['kind', 'text', 'type']);
     expect(consoleLines.map((l) => l.text).join('\n')).toMatch(/POST .*\/v1\/opportunities\/search/);
-    expect(streamed.text).not.toMatch(/test-key|X-API-Key: [^•\s]/);
+    expect(streamed.text).not.toMatch(/test-key|X-API-Key: (?!\$SIMPLER_GRANTS_API_KEY)[^•\s]/); // the curl example may name the key variable, never a value
 
     const plain = await post(`${base}/discover`, say(WILDLIFE));
     const final = streamed.lines[streamed.lines.length - 1].data;

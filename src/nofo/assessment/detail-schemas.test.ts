@@ -19,7 +19,7 @@ describe('the detail-question fields of an assessment request', () => {
     expect(bad({ answers: { 'req-0000a001': { ...answer, covers: [] } } })).toBe(false);
     expect(bad({ answers: { 'req-0000a001': { ...answer, extra: 1 } } })).toBe(false);
     expect(bad({ asked: [{ id: 'req-0000a001', covers: ['<script>'] }] })).toBe(false);
-    expect(bad({ asked: Array.from({ length: 6 }, () => ({ id: 'req-0000a001', covers: ['req-0000a001'] })) })).toBe(false);
+    expect(bad({ asked: Array.from({ length: 81 }, () => ({ id: 'req-0000a001', covers: ['req-0000a001'] })) })).toBe(false); // more than the eighty allowed
     expect(bad({ skipDetails: ['nope'] })).toBe(false);
   });
 

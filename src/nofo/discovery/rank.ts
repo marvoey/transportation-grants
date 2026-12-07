@@ -82,7 +82,7 @@ const isHistorical = (status: string): boolean => status === 'closed' || status 
 export function familyKey(title: string | null): string {
   return (title ?? '')
     .toLowerCase()
-    // "FY25-26", "FYs 2024 through 2026", "Fiscal Years 2024 and 2026": the whole year range goes.
+    // A two-year label with a fiscal-year prefix, "FYs 2024 through 2026", "Fiscal Years 2024 and 2026": the whole year range goes.
     .replace(/\b(fys?|fiscal years?)\s*'?\d{2,4}(\s*(-|–|through|thru|to|and)\s*(fys?\s*)?'?\d{2,4})*\b/g, ' ')
     .replace(/\b(19|20)\d{2}\b/g, ' ')
     .replace(/[^a-z0-9]+/g, ' ')

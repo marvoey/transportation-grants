@@ -18,7 +18,7 @@ describe('readAnswers', () => {
     const llm = model([{ requirementId: 'req-0000a002', answer: 'no', quote: 'we plan five projects' }]);
     const out = await readAnswers({ messages: messages('No, we plan five projects in one application.'), open, llm, turn: 2 });
     expect(llm.calls[0].system).toBe(ANSWERS_SYSTEM_PROMPT);
-    expect(out.answers['req-0000a002']).toEqual({ answer: 'no', quote: 'we plan five projects', question: open[1].question, covers: ['req-0000a002', 'req-0000a003'], turn: 2 });
+    expect(out.answers['req-0000a002']).toEqual({ answer: 'no', quote: 'we plan five projects', question: open[1].question, covers: ['req-0000a002', 'req-0000a003'], kind: 'yes_no', turn: 2 });
   });
 
   it('never accepts a quote that only the assistant said', async () => {

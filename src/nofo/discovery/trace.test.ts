@@ -74,7 +74,7 @@ describe('the build trace', () => {
   it('shows the exact query and says what the 100-character limit cost', () => {
     const profile: ProjectProfile = { projectTypes: [], terms: ['a'.repeat(38), 'b'.repeat(38), 'c'.repeat(38)] };
     const plans = primaryPlans(profile, { includeHistorical: false });
-    const step = buildTrace(make({ profile, plans, terms: codeOnlyTerms(profile) })).steps[5];
+    const step = buildTrace(make({ profile, plans, terms: codeOnlyTerms(profile) })).steps.find((s) => s.title === 'Code built the query string')!;
     expect(step.items![0]).toContain('query = ');
     expect(step.items!.join('\n')).toMatch(/Left out to stay under 100 characters: “c{38}”/);
   });
