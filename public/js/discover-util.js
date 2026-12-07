@@ -265,7 +265,7 @@
   function loadCommands(id) {
     if (!UUID.test(String(id))) return [];
     var uuid = String(id).toLowerCase();
-    return ['npm run nofo:ingest -- ' + uuid, 'npm run nofo:extract -- ' + uuid];
+    return ['yarn nofo:ingest ' + uuid, 'yarn nofo:extract ' + uuid];
   }
 
   /** The conversation after adding `text`, or null when it is empty, too long, or the limit is reached. */

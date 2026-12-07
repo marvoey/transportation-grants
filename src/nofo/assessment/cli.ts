@@ -3,7 +3,7 @@
  * Operator CLI: assess a described project against an opportunity's extracted
  * requirements. There is no chat screen yet (that is a later milestone).
  *
- *   npm run nofo:assess -- <uuid> --say "We are a state DOT ..." [--say "..."] [--facts-file facts.json]
+ *   yarn nofo:assess <uuid> --say "We are a state DOT ..." [--say "..."] [--facts-file facts.json]
  *
  * Each --say is one message from the applicant. With --facts-file, facts are
  * read from the file if it exists and the updated facts are written back, so
@@ -18,7 +18,7 @@ import { AssessmentError, assessTurn } from '../service.js';
 import { FactsError } from './facts.js';
 import { parseAssessArgs } from './args.js';
 
-const USAGE = 'Usage: npm run nofo:assess -- <opportunity-uuid> --say "<what the applicant says>" [--say "..."] [--facts-file path] [--state-file path]';
+const USAGE = 'Usage: yarn nofo:assess <opportunity-uuid> --say "<what the applicant says>" [--say "..."] [--facts-file path] [--state-file path]';
 
 async function main(argv: string[]): Promise<number> {
   const args = parseAssessArgs(argv);

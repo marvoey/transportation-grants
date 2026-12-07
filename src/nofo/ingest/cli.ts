@@ -2,7 +2,7 @@
 /**
  * Operator CLI: ingest one Simpler.Grants.gov opportunity by UUID.
  *
- *   npm run nofo:ingest -- <opportunity-uuid> [--refresh]
+ *   yarn nofo:ingest <opportunity-uuid> [--refresh]
  *
  * Exit codes: 0 package written; 2 hard failure (invalid ID, auth, not found,
  * retries exhausted, corrupt package); 3 package written but no document could
@@ -17,7 +17,7 @@ import { PackageCorruptError } from '../store.js';
 import { SupplementalConfigError } from '../acquire/supplemental.js';
 import { ingestOpportunity } from './ingest-opportunity.js';
 
-const USAGE = 'Usage: npm run nofo:ingest -- <opportunity-uuid> [--refresh]';
+const USAGE = 'Usage: yarn nofo:ingest <opportunity-uuid> [--refresh]';
 
 async function main(argv: string[]): Promise<number> {
   const refresh = argv.includes('--refresh');

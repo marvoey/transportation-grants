@@ -74,7 +74,7 @@ describe('safeUrl', () => {
 
 describe('loadCommands', () => {
   it('gives the two operator commands for a valid UUID, lower-cased', () => {
-    expect(D.loadCommands(UUID.toUpperCase())).toEqual([`npm run nofo:ingest -- ${UUID}`, `npm run nofo:extract -- ${UUID}`]);
+    expect(D.loadCommands(UUID.toUpperCase())).toEqual([`yarn nofo:ingest ${UUID}`, `yarn nofo:extract ${UUID}`]);
   });
   it('gives nothing for anything else, so nothing odd is ever shown as a command', () => {
     expect(D.loadCommands('abc; rm -rf /')).toEqual([]);

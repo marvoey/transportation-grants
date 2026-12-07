@@ -353,7 +353,7 @@ describe('extractRequirements: which documents are used', () => {
     await expect(run(store, scriptedLlm(() => llmResult(envelope())))).rejects.toThrow(ExtractionError);
     const empty = await tmpStore();
     cleanups.push(empty.cleanup);
-    await expect(run(empty.store, scriptedLlm(() => llmResult(envelope())))).rejects.toThrow(/Run: npm run nofo:ingest/);
+    await expect(run(empty.store, scriptedLlm(() => llmResult(envelope())))).rejects.toThrow(/Run: yarn nofo:ingest/);
   });
 });
 

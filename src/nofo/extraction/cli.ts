@@ -2,9 +2,9 @@
 /**
  * Operator CLI: extract requirements from an ingested opportunity package.
  *
- *   npm run nofo:extract -- <opportunity-uuid> [--refresh] [--include-guidance]
+ *   yarn nofo:extract <opportunity-uuid> [--refresh] [--include-guidance]
  *
- * Run `npm run nofo:ingest -- <uuid>` first. Exit codes: 0 complete; 2 hard
+ * Run `yarn nofo:ingest <uuid>` first. Exit codes: 0 complete; 2 hard
  * failure; 3 written but PARTIAL (at least one batch failed, so the documents
  * are not fully covered); 4 no parsed controlling document (NOFO or amendment)
  * in the package, so there is nothing to extract from.
@@ -19,7 +19,7 @@ import { printStagePlan } from '../assessment/stages-cli.js';
 import { planStages, requirementsHash } from '../assessment/stages.js';
 import { PackageStore } from '../store.js';
 
-const USAGE = 'Usage: npm run nofo:extract -- <opportunity-uuid> [--refresh] [--include-guidance] [--passes N]';
+const USAGE = 'Usage: yarn nofo:extract <opportunity-uuid> [--refresh] [--include-guidance] [--passes N]';
 
 async function main(argv: string[]): Promise<number> {
   const args = parseExtractArgs(argv);
@@ -82,7 +82,7 @@ async function main(argv: string[]): Promise<number> {
         printStagePlan(planned.plan);
       }
     } catch {
-      console.log('\n  (the question stages could not be planned; the default stages will be used. Run: npm run nofo:stages -- <uuid>)');
+      console.log('\n  (the question stages could not be planned; the default stages will be used. Run: yarn nofo:stages <uuid>)');
     }
     return file.status === 'partial' ? 3 : 0;
   } catch (error) {

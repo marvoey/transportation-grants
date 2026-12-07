@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
  * Manual evaluation: compare an opportunity's extracted requirements with a
- * reference ("gold") set. Not part of `npm test` (it reads real, git-ignored
+ * reference ("gold") set. Not part of `yarn test` (it reads real, git-ignored
  * package data).
  *
- *   npm run nofo:eval -- <opportunity-uuid> [--gold <path>] [--min-coverage 0.8]
+ *   yarn nofo:eval <opportunity-uuid> [--gold <path>] [--min-coverage 0.8]
  *
  * Default gold path: data/fixtures/nofo-gold/<uuid>.gold.json
  */
@@ -22,7 +22,7 @@ function flag(argv: string[], name: string): string | undefined {
 async function main(argv: string[]): Promise<number> {
   const positional = argv.filter((a, i) => !a.startsWith('--') && !argv[i - 1]?.startsWith('--'));
   if (positional.length !== 1) {
-    console.error('Usage: npm run nofo:eval -- <opportunity-uuid> [--gold <path>] [--min-coverage 0.8]');
+    console.error('Usage: yarn nofo:eval <opportunity-uuid> [--gold <path>] [--min-coverage 0.8]');
     return 2;
   }
   try {
@@ -33,7 +33,7 @@ async function main(argv: string[]): Promise<number> {
 
     const requirements = await store.readRequirements(id);
     if (!requirements) {
-      console.error(`No requirements.json for ${id}. Run: npm run nofo:extract -- ${id}`);
+      console.error(`No requirements.json for ${id}. Run: yarn nofo:extract ${id}`);
       return 2;
     }
     const goldRaw = JSON.parse(await fs.readFile(goldPath, 'utf-8'));

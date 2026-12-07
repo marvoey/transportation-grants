@@ -2,12 +2,12 @@
 /**
  * Operator CLI: plan the question stages of the Assess conversation for one opportunity.
  *
- *   npm run nofo:stages -- <opportunity-uuid> [--refresh]
+ *   yarn nofo:stages <opportunity-uuid> [--refresh]
  *
  * One model call reads all the opportunity's extracted requirements and proposes 2 or 3 stages for THIS grant (what gates what,
  * in what order, with a title and a reason for each); code checks the proposal and saves it as stages.json next to the
  * requirements, where a person can review it. If there is no model, or the proposal fails a check, the three default stages are
- * saved instead and the output says so. Run `npm run nofo:extract -- <uuid>` first. Exit codes: 0 saved (model plan); 2 failure;
+ * saved instead and the output says so. Run `yarn nofo:extract <uuid>` first. Exit codes: 0 saved (model plan); 2 failure;
  * 3 saved, but it is the default plan.
  */
 import { GrantServerError } from '../../types/index.js';
@@ -16,7 +16,7 @@ import { parseOpportunityId } from '../schemas.js';
 import { PackageCorruptError, PackageStore } from '../store.js';
 import { planStages, requirementsHash, type StagePlan } from './stages.js';
 
-const USAGE = 'Usage: npm run nofo:stages -- <opportunity-uuid> [--refresh]';
+const USAGE = 'Usage: yarn nofo:stages <opportunity-uuid> [--refresh]';
 
 export function printStagePlan(plan: StagePlan, log: (line: string) => void = console.log): void {
   log(`Stage plan for ${plan.opportunityId}  (${plan.source === 'model' ? `planned by the language model (${plan.model}), checked by code` : 'the default three stages'}; ${plan.reviewStatus})`);
@@ -38,7 +38,7 @@ async function main(argv: string[]): Promise<number> {
     const store = PackageStore.fromConfig();
     const requirements = await store.readRequirements(id);
     if (!requirements) {
-      console.error(`Error: no extracted requirements for ${id}. Run: npm run nofo:extract -- ${id}`);
+      console.error(`Error: no extracted requirements for ${id}. Run: yarn nofo:extract ${id}`);
       return 2;
     }
     const saved = await store.readStages(id);

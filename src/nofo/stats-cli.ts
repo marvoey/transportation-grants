@@ -2,7 +2,7 @@
 /**
  * Operator CLI: count the funding landscape on Simpler.Grants.gov and save the numbers the home page falls back on.
  *
- *   npm run nofo:stats [-- --print]
+ *   yarn nofo:stats [--print]
  *
  * Writes data/fixtures/simpler-stats-snapshot.json (counts only, safe to commit). The home page counts live and caches
  * for a few hours; this file is what it shows until the first live count succeeds, or when the API cannot be reached.

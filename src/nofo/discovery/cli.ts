@@ -2,7 +2,7 @@
 /**
  * Operator CLI: find opportunities worth considering from a project description.
  *
- *   npm run nofo:find -- "<project description>" [--say "<follow-up>"]... [--historical] [--guided]
+ *   yarn nofo:find "<project description>" [--say "<follow-up>"]... [--historical] [--guided]
  *
  * Prints what was understood, which Simpler.Grants.gov searches ran, and the shortlist. Each --say adds
  * another applicant message (the conversation so far). --historical also searches closed and archived
@@ -18,7 +18,7 @@ import { PROJECT_TYPE_LABELS } from './schemas.js';
 import { DiscoveryError, discoverTurn } from './service.js';
 import { SearchCache } from './search.js';
 
-const USAGE = 'Usage: npm run nofo:find -- "<project description>" [--say "<follow-up>"]... [--previous-reply "<the reply shown last turn>"] [--historical] [--guided]';
+const USAGE = 'Usage: yarn nofo:find "<project description>" [--say "<follow-up>"]... [--previous-reply "<the reply shown last turn>"] [--historical] [--guided]';
 
 function parseArgs(argv: string[]): { messages: string[]; historical: boolean; guided: boolean; help: boolean; previousReply?: string } {
   const messages: string[] = [];

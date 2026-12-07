@@ -199,7 +199,7 @@ describe('POST /assess', () => {
     const { status, body } = await post(`${base}/assess`, { opportunityId: OPP_B, messages: [message] });
     expect(status).toBe(404);
     expect(body.error).toMatch(/no extracted requirements/);
-    expect(body.error).not.toMatch(/npm run|nofo:/);
+    expect(body.error).not.toMatch(/npm run|yarn |nofo:/);
   });
 
   it('503 when the server has no model key and none is injected', async () => {

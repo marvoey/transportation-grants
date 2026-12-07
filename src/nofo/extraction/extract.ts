@@ -76,7 +76,7 @@ export async function extractRequirements(opportunityId: string, options: Extrac
 
   const manifest = await store.readManifest(id);
   if (!manifest) {
-    throw new ExtractionError(`No ingested package for ${id}. Run: npm run nofo:ingest -- ${id}`);
+    throw new ExtractionError(`No ingested package for ${id}. Run: yarn nofo:ingest ${id}`);
   }
 
   // Only documents that parsed, and only those whose authority we can stand behind: controlling

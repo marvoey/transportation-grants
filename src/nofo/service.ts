@@ -119,7 +119,7 @@ export async function assessTurn(input: unknown, deps: AssessTurnDeps = {}): Pro
   emit({ id: 'load', status: 'running', message: 'Loading the extracted requirements for this opportunity…' });
   const requirements = await store.readRequirements(opportunityId);
   if (!requirements) {
-    throw new AssessmentError(`No extracted requirements for ${opportunityId}. Run: npm run nofo:extract -- ${opportunityId}`, 'NOT_FOUND');
+    throw new AssessmentError(`No extracted requirements for ${opportunityId}. Run: yarn nofo:extract ${opportunityId}`, 'NOT_FOUND');
   }
   const opportunity = await store.readOpportunity(opportunityId).catch(() => null);
   const title = opportunity?.title ? ` for ${opportunity.title.slice(0, 120)}` : '';
