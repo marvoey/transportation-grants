@@ -1,5 +1,5 @@
 import { config as dotenvConfig } from 'dotenv';
-import { Config, GrantServerError } from '../types/index.js';
+import type { Config } from '../types/index.js';
 
 // Load environment variables
 dotenvConfig();
@@ -11,47 +11,9 @@ function intEnv(name: string, fallback: number): number {
 }
 
 export function loadConfig(): Config {
-  // Validate required environment variables
-  const samApiKey = process.env.SAM_API_KEY;
-
-  if (!samApiKey) {
-    throw new GrantServerError(
-      'MISSING_CONFIG',
-      'SAM_API_KEY environment variable is required. Please set it in your .env file. ' +
-      'Get your free API key from: https://open.gsa.gov/api/get-opportunities-public-api/',
-      false
-    );
-  }
-
   return {
-    sam: {
-      apiKey: samApiKey,
-      baseUrl: process.env.SAM_BASE_URL || 'https://api.sam.gov',
-      opportunitiesPath: process.env.SAM_OPPORTUNITIES_PATH || '/opportunities/v2',
-      assistancePath: process.env.SAM_ASSISTANCE_PATH || '/assistance-listings/v1',
-      timeout: parseInt(process.env.SAM_TIMEOUT || '30000', 10),
-    },
-    usaspending: {
-      baseUrl: process.env.USASPENDING_BASE_URL || 'https://api.usaspending.gov/api/v2',
-      timeout: parseInt(process.env.USASPENDING_TIMEOUT || '30000', 10),
-    },
-    cache: {
-      enabled: process.env.CACHE_ENABLED !== 'false',
-      directory: process.env.CACHE_DIR || '.cache',
-      ttl: {
-        assistance: parseInt(process.env.CACHE_ASSISTANCE_TTL_MS || '604800000', 10), // 7 days
-        opportunities: parseInt(process.env.CACHE_OPPORTUNITIES_TTL_MS || '21600000', 10), // 6 hours
-        awards: parseInt(process.env.CACHE_AWARDS_TTL_MS || '2592000000', 10), // 30 days
-      },
-    },
-    rateLimits: {
-      sam: {
-        requests: parseInt(process.env.SAM_RATE_LIMIT_REQUESTS || '100', 10),
-        windowMs: parseInt(process.env.SAM_RATE_LIMIT_WINDOW_MS || '86400000', 10), // 24 hours
-      },
-    },
-    // Not required at startup (unlike SAM_API_KEY) so the rest of the app
-    // keeps working without it — the chat route checks this lazily.
+    // Not required at startup, so the app still starts without it: the routes and CLIs that call the
+    // language model check this lazily.
     anthropic: {
       apiKey: process.env.ANTHROPIC_API_KEY,
       baseUrl: process.env.ANTHROPIC_BASE_URL, // undefined => SDK default (api.anthropic.com)
@@ -72,7 +34,7 @@ export function loadConfig(): Config {
       maxPackageBytes: intEnv('NOFO_MAX_PACKAGE_BYTES', 200 * 1024 * 1024),
     },
     server: {
-      name: 'dot-grants-mcp-server',
+      name: 'grantflow',
       version: '1.0.0',
     },
     logLevel: (process.env.LOG_LEVEL as Config['logLevel']) || 'info',

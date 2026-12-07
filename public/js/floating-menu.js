@@ -13,12 +13,8 @@
 
   // Every entry has an icon name from ICONS below. Icons are decorative (aria-hidden): the text is the label.
   var ITEMS = [
-    { label: 'Big Build presentation companion', href: '/big-build-v2.html', icon: 'slides' },
     { label: 'Documentation', href: '/docs', icon: 'book' },
-    // Demo mode entry points (see /js/demo-mode.js and docs/NOFO_DEMO.md).
-    { label: 'Open the app in demo mode', href: '/?demo=1', icon: 'play' },
-    { label: 'Open the app live (demo mode off)', href: '/?demo=0', icon: 'bolt' },
-    { label: 'Record a demo run', href: '/chat.html?demo=record', icon: 'record' },
+    { label: 'Learn how it works', href: '/learn/', icon: 'bulb' },
   ];
 
   // Fixed 24x24 outline icons (stroke only). Each value is a list of SVG path "d" strings, built with createElementNS,
@@ -26,6 +22,7 @@
   var ICONS = {
     slides: ['M3 4h18v12H3z', 'M12 16v4', 'M8 20h8'],
     book: ['M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z', 'M4 21V5', 'M9 7h6'],
+    bulb: ['M9 18h6', 'M10 21h4', 'M12 3a6 6 0 0 0-4 10.5c.7.7 1 1.5 1 2.5h6c0-1 .3-1.8 1-2.5A6 6 0 0 0 12 3z'],
     play: ['M8 5v14l11-7z'],
     bolt: ['M13 2 4 14h7l-1 8 9-12h-7z'],
     record: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z', 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z'],
@@ -94,40 +91,6 @@
     fillEntry(a, item.icon, item.label);
     li.appendChild(a);
     menu.appendChild(li);
-  });
-
-  // Demo-mode actions (see /js/demo-mode.js). These are buttons, not links, so they open nothing new.
-  function addAction(label, icon, run) {
-    var li = document.createElement('li');
-    var b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'fab-link fab-action';
-    fillEntry(b, icon, label);
-    b.addEventListener('click', run);
-    li.appendChild(b);
-    menu.appendChild(li);
-  }
-
-  var demo = window.DemoMode;
-  if (demo) {
-    if (demo.isRecording()) {
-      addAction('Download recording', 'download', function () { demo.download(); });
-    } else {
-      addAction(demo.isOn() ? 'Demo mode: On (turn off)' : 'Demo mode: Off (turn on)', 'toggle', function () { demo.toggle(); });
-      if (demo.isOn()) addAction('Restart demo', 'restart', function () { demo.reset(); window.location.reload(); });
-    }
-  }
-
-  // Separate windows to keep beside the app: the demo script, the click-through, and the sample projects with suggested answers. Offered in
-  // every mode (demo on, off or recording) and on every page that has this menu. Each reuses its window if it is open.
-  addAction('Open the demo script window', 'script', function () {
-    window.open('/demo-script.html', 'grantflowDemoScript', 'popup=yes,width=560,height=900,left=40,top=40');
-  });
-  addAction('Open the click-through window', 'script', function () {
-    window.open('/demo-click-through.html', 'grantflowDemoClickThrough', 'popup=yes,width=560,height=900,left=340,top=60');
-  });
-  addAction('Open the projects and answers window', 'projects', function () {
-    window.open('/demo-projects.html', 'grantflowDemoProjects', 'popup=yes,width=560,height=900,left=640,top=40');
   });
 
   function setOpen(open, returnFocus) {
