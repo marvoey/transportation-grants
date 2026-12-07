@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+  <link rel="icon" href="/favicon.ico?v=2" sizes="any">
+  <title>Glossary · Learn how GrantFlow works</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/theme-afs.css">
+  <link rel="stylesheet" href="/css/floating-menu.css">
+  <link rel="stylesheet" href="/css/learn.css">
+</head>
+<body data-page="glossary">
+  <a class="skip-link" href="#content">Skip to the lesson</a>
+  <header class="learn-header" id="learnHeader"></header>
+  <div class="learn-layout">
+    <nav class="learn-sidebar" id="learnSidebar" aria-label="Lessons"></nav>
+    <main class="learn-article" id="content" tabindex="-1">
+      <noscript><p class="callout callout--warn">The glossary is built by JavaScript from one list of terms, so it needs JavaScript to show. <a href="/learn/">Start page</a>.</p></noscript>
+
+      <p class="lesson-meta" data-lesson-meta></p>
+      <h1>Glossary</h1>
+      <p class="lesson-lead">Every technical term used in the lessons, in plain language. In the lessons, any term with a dotted underline opens its entry here as a pop-up.</p>
+
+      <h2 id="terms">Terms A to Z</h2>
+      <div id="glossaryRoot"></div>
+    </main>
+  </div>
+  <script src="/vendor/highlightjs/highlight.min.js"></script>
+  <script src="/learn/learn-util.js"></script>
+  <script src="/learn/learn-pages.js"></script>
+  <script src="/learn/glossary-data.js"></script>
+  <script src="/learn/learn-shapes.js"></script>
+  <script src="/learn/learn.js"></script>
+  <script src="/js/floating-menu.js"></script>
+</body>
+</html>

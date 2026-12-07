@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+  <link rel="icon" href="/favicon.ico?v=2" sizes="any">
+  <title>Start here · Learn how GrantFlow works</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/theme-afs.css">
+  <link rel="stylesheet" href="/css/floating-menu.css">
+  <link rel="stylesheet" href="/css/learn.css">
+</head>
+<body data-page="index">
+  <a class="skip-link" href="#content">Skip to the lesson</a>
+  <header class="learn-header" id="learnHeader"></header>
+  <div class="learn-layout">
+    <nav class="learn-sidebar" id="learnSidebar" aria-label="Lessons"></nav>
+    <main class="learn-article" id="content" tabindex="-1">
+      <noscript><p class="callout callout--warn">These lessons use JavaScript for the pop-up boxes, the code highlighting and the menu. Without it you can still read the text, but the pop-ups will not open. <a href="/learn/">Start page</a>.</p></noscript>
+
+      <p class="lesson-meta" data-lesson-meta></p>
+      <h1>How GrantFlow works</h1>
+      <p class="lesson-lead">A guided tour of a real web application, written for developers who are new to calling APIs, using AI models and sending live updates to a web page. Every code snippet is quoted from the real project, and a test fails if the code changes and the lesson does not.</p>
+
+      <aside class="callout callout--goal">
+        <p class="callout-title">Who this is for</p>
+        <p>You can read a little JavaScript or TypeScript and you have used a website, but you have never built a server that talks to other servers. You do not need to know AI, Express or Zod yet: each one is explained when it first appears.</p>
+      </aside>
+
+      <h2 id="what-it-does">What GrantFlow does</h2>
+      <p>A state or local agency has a transportation project, such as a bridge repair or a traffic signal upgrade. Federal money is available for projects like that, but it is spread over many funding notices, each many pages long. GrantFlow helps in two steps:</p>
+      <ol>
+        <li><strong>Find grants.</strong> The person describes the project in their own words. The app searches the public <button class="term" data-term="api">API</button> of Simpler.Grants.gov and shows a short list of opportunities that may fit, with the reasons.</li>
+        <li><strong>Assess a project.</strong> The person picks one opportunity and talks about their project. The app compares what they say with the requirements in the official notice and says what fits, what conflicts, and what is still unknown.</li>
+      </ol>
+      <p>Behind both steps the app makes three kinds of outside call: to a grants API, to a <button class="term" data-term="llm">language model</button>, and (for the notice documents) to download files. Those calls, and how the app stays safe while making them, are what these lessons are about.</p>
+
+      <h2 id="rules">Three rules that explain most of the code</h2>
+      <p>If you remember only these, the rest of the project will make sense. They come up again and again.</p>
+      <div class="callout callout--why">
+        <p class="callout-title">Rule 1 · The model proposes, code checks</p>
+        <p>A language model is good at reading messy text and bad at being certain. So the app lets the model <em>suggest</em> a fact, and then ordinary code checks the suggestion: is the quoted sentence really in what the person wrote? Is the number really in the quote? Only checked facts are used.</p>
+      </div>
+      <div class="callout callout--why">
+        <p class="callout-title">Rule 2 · Unknown is not "no"</p>
+        <p>If the app does not have enough information, the answer is <button class="term" data-term="provisional">unknown</button>. It is never a pass and never a fail, and the app never says a person is eligible or ineligible. Results are labelled preliminary.</p>
+      </div>
+      <div class="callout callout--why">
+        <p class="callout-title">Rule 3 · Outside data is never trusted</p>
+        <p>Whatever comes from outside the code, whether a request from a browser, an API answer, a file, or a model reply, is <button class="term" data-term="validation">validated</button> before use, and anything shown on a page is put there with <button class="term" data-term="textcontent">textContent</button>, never as raw HTML.</p>
+      </div>
+
+      <h2 id="how-pages-work">How these lessons work</h2>
+      <p>The pages are built to be explored, not just read. Four things are clickable, and all of them open a pop-up box that you close with the Close button, the <kbd>Esc</kbd> key or a click outside it.</p>
+
+      <h3>1. Dotted underlines are glossary terms</h3>
+      <p>Click <button class="term" data-term="ndjson">NDJSON</button> or <button class="term" data-term="status-code">HTTP status code</button> to see a plain-language definition, an example and links to related terms. Inside a pop-up, the "See also" chips take you to the next term and a Back button returns. Every term is also listed on the <a href="/learn/glossary.html">glossary page</a>.</p>
+
+      <h3>2. Numbered circles in code open an explanation of that line</h3>
+      <p>Here is a small real function from the project. Click a numbered circle to read what that line does.</p>
+      <pre class="code" data-lang="ts" data-source="src/web/middleware/error-handler.ts:126-132">export function asyncHandler( // @1
+  fn: (req: Request, res: Response, next: NextFunction) => Promise&lt;any&gt;
+) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    Promise.resolve(fn(req, res, next)).catch(next); // @2
+  };
+}</pre>
+      <ol class="code-notes">
+        <li><strong>A function that wraps another function.</strong> You give <code>asyncHandler</code> your route function and it gives back a new function that Express can use. This is a common pattern: wrapping something to add behaviour.</li>
+        <li><strong>Sending errors to the right place.</strong> Your route is <code>async</code>, so it returns a promise. If that promise fails, Express 4 would not notice and the request would hang. <code>.catch(next)</code> passes the error on to Express's error handler, which answers with a clean error message instead.</li>
+      </ol>
+      <p>The grey label above each snippet says which file it comes from and which lines. The <em>Copy</em> button copies the code.</p>
+
+      <h3>3. Flow diagrams: click a step to see its data</h3>
+      <p>The lesson called "The journey of a request" follows one request step by step. Each step is a button; opening it shows the exact data that goes in and comes out. The coloured edge tells you who does that step.</p>
+      <ul class="flow-legend">
+        <li><span class="who who-you">You</span> the person using the app</li>
+        <li><span class="who who-model">Model</span> the language model</li>
+        <li><span class="who who-code">Code</span> the app's own program code</li>
+        <li><span class="who who-api">Outside API</span> another company's server</li>
+      </ul>
+      <p>Try one now: <button class="shape" data-shape="profile-shape">ProjectProfile</button> opens the structure that the first model call produces, with a table saying who fills in each field and how it is checked.</p>
+
+      <h3>4. Boxes and reveals</h3>
+      <aside class="callout callout--try">
+        <p class="callout-title">Try it</p>
+        <p>Pink boxes suggest something to do. This one: open the glossary, type <em>stream</em> in the filter and see which terms match.</p>
+      </aside>
+      <aside class="callout callout--warn">
+        <p class="callout-title">Common mistake</p>
+        <p>Yellow boxes point out an error that is easy to make.</p>
+      </aside>
+      <details class="deep-dive">
+        <summary>Deep dive: extra detail you can skip on a first read</summary>
+        <p>Deep dives hold the reasoning behind a design choice or a detail that would slow down the main story.</p>
+      </details>
+      <details class="check">
+        <summary>Check your understanding</summary>
+        <p>These reveal an answer after you have tried to think of it. Question: why is the numbered-circle explanation above written in the page and not fetched from a server? <em>Answer: these pages are plain static files, so there is nothing to fetch and nothing that can go wrong at run time.</em></p>
+      </details>
+
+      <h2 id="sse-note">A note about "SSE"</h2>
+      <aside class="callout">
+        <p class="callout-title">What GrantFlow really uses</p>
+        <p>You may have heard that live updates in web apps use <button class="term" data-term="sse">Server-Sent Events</button> (SSE). GrantFlow does not. It streams <button class="term" data-term="ndjson">newline-delimited JSON</button> over an ordinary <button class="term" data-term="fetch">fetch</button> request, because the page has to send a long project description in a POST request and SSE cannot do that. The <a href="/learn/streaming.html">streaming lesson</a> shows the real code and compares the options side by side, so you will know when to pick which.</p>
+      </aside>
+
+      <h2 id="path">The reading order</h2>
+      <p>The lessons build on each other, so read them in this order. The first three after the tour give you the big picture, the next ones go deep on one part each, and the last ones follow the two features from end to end.</p>
+      <ol class="path-grid">
+        <li><a class="path-card" href="/learn/project-tour.html"><strong>1. Tour of the project</strong><span>The folders, Yarn, TypeScript, settings and secrets, and how the server starts.</span></a></li>
+        <li><a class="path-card" href="/learn/data-flow.html"><strong>2. The journey of a request</strong><span>The big picture: every step from the browser to the grants API and the model, and the shape of the data at each step.</span></a></li>
+        <li><a class="path-card" href="/learn/http-and-express.html"><strong>3. HTTP and Express</strong><span>Middleware, routes, validation, the answer envelope, errors, rate limits and CORS.</span></a></li>
+        <li><a class="path-card" href="/learn/calling-an-api.html"><strong>4. Calling an API</strong><span>Keys, timeouts, retries, redirects and checking the answer.</span></a></li>
+        <li><a class="path-card" href="/learn/streaming.html"><strong>5. Streaming progress</strong><span>NDJSON versus SSE, the server code and the browser code.</span></a></li>
+        <li><a class="path-card" href="/learn/llm-basics.html"><strong>6. Using a language model safely</strong><span>The call, what comes back, prompts and injection, and how code checks the model.</span></a></li>
+        <li><a class="path-card" href="/learn/find-grants.html"><strong>7. Find grants</strong><span>A whole feature: profile, questions, searches, scoring and the result.</span></a></li>
+        <li><a class="path-card" href="/learn/prepare-jobs.html"><strong>8. Preparing an opportunity</strong><span>A job in a separate process: three safeguards, a safe child process, exit codes and a page that polls.</span></a></li>
+        <li><a class="path-card" href="/learn/documents-to-requirements.html"><strong>9. Documents to requirements</strong><span>Safe downloads, identifying files by their bytes, parsing, batches and the quote check.</span></a></li>
+        <li><a class="path-card" href="/learn/assess.html"><strong>10. Assess a project</strong><span>A stateless conversation: facts with proof, exact checks, unknown versus not eligible, stages and the result.</span></a></li>
+        <li><a class="path-card" href="/learn/the-browser.html"><strong>11. The browser side</strong><span>No framework: scripts and their order, state in the page, safe DOM building, events, dialogs and demo mode.</span></a></li>
+        <li><a class="path-card" href="/learn/security.html"><strong>12. The security checklist</strong><span>Every protection in one list, what each one stops, and the gaps the app knowingly has.</span></a></li>
+        <li><a class="path-card" href="/learn/glossary.html"><strong>Glossary</strong><span>Every term in plain language, searchable.</span></a></li>
+      </ol>
+
+      <h2 id="run-it">Run it yourself</h2>
+      <p>You learn faster with the app running next to the lessons. In a terminal, in the project folder:</p>
+      <pre class="code" data-lang="bash" data-illustrative>yarn install
+cp .env.example .env   # then add your keys to .env
+yarn dev:web</pre>
+      <p>Then open <code>http://localhost:3000</code>. Without API keys the pages load but searches say the key is missing. Keys go only in the local <code>.env</code> file, which is never committed or shared; the README lists what each one is for.</p>
+    </main>
+  </div>
+  <script src="/vendor/highlightjs/highlight.min.js"></script>
+  <script src="/learn/learn-util.js"></script>
+  <script src="/learn/learn-pages.js"></script>
+  <script src="/learn/glossary-data.js"></script>
+  <script src="/learn/learn-shapes.js"></script>
+  <script src="/learn/learn.js"></script>
+  <script src="/js/floating-menu.js"></script>
+</body>
+</html>

@@ -1,0 +1,588 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+  <link rel="icon" href="/favicon.ico?v=2" sizes="any">
+  <title>Assess a project · Learn how GrantFlow works</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/theme-afs.css">
+  <link rel="stylesheet" href="/css/floating-menu.css">
+  <link rel="stylesheet" href="/css/learn.css">
+</head>
+<body data-page="assess">
+  <a class="skip-link" href="#content">Skip to the lesson</a>
+  <header class="learn-header" id="learnHeader"></header>
+  <div class="learn-layout">
+    <nav class="learn-sidebar" id="learnSidebar" aria-label="Lessons"></nav>
+    <main class="learn-article" id="content" tabindex="-1">
+      <noscript><p class="callout callout--warn">These lessons use JavaScript for the pop-up boxes, the code highlighting and the menu. Without it you can still read the text, but the pop-ups will not open. <a href="/learn/">Start page</a>.</p></noscript>
+
+      <p class="lesson-meta" data-lesson-meta></p>
+      <h1>Assess a project: facts, checks and a careful conversation</h1>
+      <p class="lesson-lead">Assess is the other half of the app. A person describes their project in their own words; the app compares what they said with the requirements saved in the last lesson, says what looks supported, what may conflict and what is still unknown, and asks what it needs to know next. It is the part of the project where being <em>wrong in a confident voice</em> would do the most harm, so almost every rule in it is a rule about <strong>what the app is allowed to claim</strong>.</p>
+
+      <aside class="callout callout--goal">
+        <p class="callout-title">In this lesson</p>
+        <ul>
+          <li>Why the server is <button class="term" data-term="stateless">stateless</button>, and what the page carries for it.</li>
+          <li>How a stated <strong>fact</strong> is kept only with proof: the applicant's own words.</li>
+          <li>How a requirement is judged: exact checks by code, a model's reading for free text, or "not yet known".</li>
+          <li>Why <button class="term" data-term="unknown-status">unknown is not "not eligible"</button>, and what <em>provisional</em> and <em>gap</em> mean.</li>
+          <li>How questions are chosen, how the conversation is split into stages, and what an answer can change.</li>
+          <li>What comes back, and which part of it a model is allowed to write.</li>
+        </ul>
+        <p>Prerequisites: <a href="/learn/llm-basics.html">Using a language model safely</a> and <a href="/learn/documents-to-requirements.html">Documents to requirements</a>.</p>
+      </aside>
+
+      <h2 id="idea">The idea: three kinds of knowledge, kept apart</h2>
+      <p>Every statement Assess makes rests on one of three sources, and the code never lets them blur:</p>
+      <table class="plain">
+        <thead><tr><th>Source</th><th>Example</th><th>How it enters</th><th>Trusted how far</th></tr></thead>
+        <tbody>
+          <tr><td><strong>The notice</strong></td><td>"The minimum award is $5 million for capital projects."</td><td>The saved requirements, each with a quote that code found in the document.</td><td>As far as extraction was: still <em>provisional</em> until a person verifies it.</td></tr>
+          <tr><td><strong>The applicant</strong></td><td>"We would ask for about $6 million."</td><td>A fact, kept only with the applicant's own words as proof.</td><td>It is their statement. It is never checked against the notice, and it is shown as theirs.</td></tr>
+          <tr><td><strong>The code</strong></td><td>"$6 million is at least the $5 million minimum."</td><td>A comparison written as ordinary code.</td><td>Exactly as reliable as its two inputs.</td></tr>
+        </tbody>
+      </table>
+      <p>The model appears in a handful of small places: reading facts and answers from the message, reading free-text conditions, wording some questions, planning the stages once for each grant, and writing the conversational reply. In each one it <em>proposes</em> and code <em>checks</em>. The findings, the questions' sources and the advice are written by code.</p>
+
+      <h2 id="flow">One turn, step by step</h2>
+      <ol>
+        <li><span class="who who-you">Page</span> <strong>Sends the conversation and what it remembers.</strong> Open <button class="shape" data-shape="assess-request">the request</button>.</li>
+        <li><span class="who who-code">Code</span> <strong>Validates everything,</strong> then loads the saved requirements. It never fetches or re-reads the notice.</li>
+        <li><span class="who who-model">Model</span> <strong>Proposes facts</strong> from the latest message; <span class="who who-code">code</span> keeps only the ones with proof (<button class="shape" data-shape="assess-fact">a fact</button>).</li>
+        <li><span class="who who-model">Model</span> <strong>Reads the applicant's reply as answers</strong> to the detail questions that were open, under the same checks.</li>
+        <li><span class="who who-code">Code</span> <strong>Compares the facts with every requirement,</strong> producing a <button class="shape" data-shape="assess-finding">finding</button> for each. A model reads only free-text conditions.</li>
+        <li><span class="who who-code">Code</span> <strong>Chooses the questions to ask now,</strong> from the stage of the conversation, and a model words some of them.</li>
+        <li><span class="who who-code">Code</span> <strong>Writes the summary and "what changed";</strong> a <span class="who who-model">model</span> writes the conversational reply; code checks it or replaces it. <em>Result: <button class="shape" data-shape="assess-turn-result">the turn's result</button>.</em></li>
+      </ol>
+      <p>Each step reports its own progress line while it runs, using the same newline-delimited stream you met earlier, so the page can say "Reading your message…" and "Checking the rules…" as it happens.</p>
+
+      <h2 id="stateless">1. A stateless conversation</h2>
+      <p>The server forgets everything between messages. That is a deliberate choice: there is no session to store, expire or lose on a restart, any copy of the server can answer, and the answer to a request depends only on the request and on files on disk. The cost is that the page has to carry the state: the facts so far, the answers, which questions were asked, and the status of each finding at the last turn.</p>
+      <p>The risk is just as clear: <em>the page can send anything.</em> A person could edit a fact in the browser to say whatever they like, or send a made-up requirement id. So the server treats everything that comes back as outside data, exactly like a download. Look at the start of the turn:</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/service.ts:106-123">export async function assessTurn(input: unknown, deps: AssessTurnDeps = {}): Promise&lt;AssessTurnResult&gt; {
+  const parsed = AssessInputSchema.safeParse(input); // @1
+  if (!parsed.success) {
+    throw new AssessmentError('The request is not valid: it needs an opportunity ID and 1-40 messages of at most 4,000 characters each.');
+  }
+  const { messages } = parsed.data;
+  if (!messages.some((m) =&gt; m.role === 'user')) throw new AssessmentError('The conversation has no message from the applicant.');
+
+  const opportunityId = parseOpportunityId(parsed.data.opportunityId);
+  const prior = parseIncomingFacts(parsed.data.facts); // @2
+  const store = deps.store ?? PackageStore.fromConfig();
+  const emit = safeProgress(deps.onProgress);
+
+  emit({ id: 'load', status: 'running', message: 'Loading the extracted requirements for this opportunity…' });
+  const requirements = await store.readRequirements(opportunityId); // @3
+  if (!requirements) { // @4
+    throw new AssessmentError(`No extracted requirements for ${opportunityId}. Run: yarn nofo:extract ${opportunityId}`, 'NOT_FOUND');
+  }</pre>
+      <ol class="code-notes">
+        <li><strong>The whole request is validated by a strict schema:</strong> one to 40 messages of at most 4,000 characters, only known fields. Anything else fails before any work is done.</li>
+        <li><strong>The facts the page sent back are validated too.</strong> Unknown keys, wrong types and out-of-range values are rejected, not repaired.</li>
+        <li><strong>It reads files, not the internet.</strong> The saved requirements are the only source of "what the notice says".</li>
+        <li><strong>No saved requirements: a clear "not found",</strong> which the route turns into a 404 with the command that would fix it.</li>
+      </ol>
+      <pre class="code" data-lang="ts" data-source="src/nofo/assessment/facts.ts:17-36">export function parseIncomingFacts(input: unknown): ProjectFacts {
+  if (input === undefined || input === null) return {};
+  const parsed = ProjectFactsSchema.safeParse(input); // @1
+  if (!parsed.success) {
+    throw new FactsError('The project facts sent with the request are not valid.'); // @2
+  }
+  return parsed.data;
+}
+// ...
+export function mergeFacts(prior: ProjectFacts, extracted: ProjectFacts): ProjectFacts {
+  return ProjectFactsSchema.parse({ ...prior, ...extracted }); // @3
+}</pre>
+      <ol class="code-notes">
+        <li><strong><code>safeParse</code> against the strict schema</strong> (see HTTP and Express): no exceptions to catch, just a result to look at.</li>
+        <li><strong>A bad set of facts is an error,</strong> not something to fix quietly.</li>
+        <li><strong>New facts are laid over old ones, and the newest wins,</strong> so "actually it is $7 million" replaces $6 million. The result is validated again.</li>
+      </ol>
+
+      <h2 id="facts">2. Facts with proof</h2>
+      <p>A <em>fact</em> is one thing the applicant said about their project, such as their kind of organization, the federal amount they will request, whether a benefit-cost analysis is done. The schema for one is small, and each line carries a rule:</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/assessment/schemas.ts:15-25">const fact = &lt;T extends z.ZodTypeAny&gt;(value: T) =&gt;
+  z
+    .object({
+      value,
+      /** Only what the user said. Nothing is inferred or assumed into a fact. */
+      provenance: z.literal('user'), // @1
+      /** The user's own words that support this value (verified to appear in a user message). */
+      quote: z.string().max(1000).optional(), // @2
+      turn: z.number().int().min(0).max(1000).optional(),
+    })
+    .strict(); // @3</pre>
+      <ol class="code-notes">
+        <li><strong><code>provenance</code> can only be <code>'user'</code>.</strong> There is no way to store a fact the applicant did not state: not one the assistant said, not an assumption, not a guess from a place name.</li>
+        <li><strong>The quote</strong> is the applicant's own words that support the value.</li>
+        <li><strong><code>.strict()</code></strong> rejects any extra field.</li>
+      </ol>
+      <p>The model reads the conversation and proposes facts. What it is asked for is a flat list, one entry per fact key, each with <code>present</code>, a typed <code>value</code> and a <code>quote</code> (see the model lesson). Only a short window is shown to it: the last message from the applicant and up to three before it, so that a short answer such as "yes" still sits next to the question it answers.</p>
+      <p>Then code decides which proposals survive. This is the code, and each line is a separate way a fact can be refused:</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/assessment/facts.ts:172-197">// Verification is against what the USER said in this window, never the assistant's words.
+const userTurns = window.map((m, i) =&gt; ({ m, i })).filter(({ m }) =&gt; m.role === 'user'); // @1
+const facts: Record&lt;string, unknown&gt; = {};
+// ...
+for (const key of FACT_KEYS) {
+  const item = wire[key];
+  if (!item || item.present !== true) continue; // @2
+  const quote = typeof item.quote === 'string' ? item.quote.trim() : '';
+  if (matchKey(quote).length &lt; MIN_QUOTE_KEY) { // @3
+    rejected.push({ key, reason: 'no verbatim quote from the applicant' });
+    continue;
+  }
+  const quoteKey = matchKey(quote);
+  const source = [...userTurns].reverse().find(({ m }) =&gt; matchKey(m.content).includes(quoteKey)); // @4
+  if (!source) {
+    rejected.push({ key, reason: 'the quote does not appear in anything the applicant said' });
+    continue;
+  }
+  if (typeof item.value === 'number' &amp;&amp; !dollarAmountsIn(quote).some((amount) =&gt; Math.abs(amount - (item.value as number)) &lt; 0.5)) { // @5
+    rejected.push({ key, reason: 'the dollar amount is not in the quoted words' });
+    continue;
+  }
+  if (item.value === 'unknown') continue;
+  facts[key] = { value: item.value, provenance: 'user', quote: quote.slice(0, 1000) }; // @6
+}</pre>
+      <ol class="code-notes">
+        <li><strong>Only the applicant's messages count.</strong> <code>userTurns</code> is the user's turns in the window. The assistant's words are never a source of facts.</li>
+        <li><strong>"Not present" is skipped.</strong> The model must say so when the applicant did not state it.</li>
+        <li><strong>A quote is required,</strong> and it must be at least three letters or digits once cleaned.</li>
+        <li><strong>The quote must be found in something the applicant said,</strong> using the same loose match you saw for the notice (letters and digits only). A model cannot put words in the applicant's mouth.</li>
+        <li><strong>A dollar value must be in its quote.</strong> The model said "6,000,000" and quoted "about $6 million": that matches. It said 9,000,000 and quoted the same words: it does not, so the fact is dropped.</li>
+        <li><strong>What is stored carries <code>provenance: 'user'</code> and the quote.</strong> Later, the finding can show the person their own words.</li>
+      </ol>
+      <p>Open <button class="shape" data-shape="fact-checks">five pretend model answers and what code kept</button>. The conversation includes the assistant mentioning "$20 million": a model that grabs that number is caught, because it is not what the applicant said. This is the same pattern as the quote check in the last lesson, aimed at the other side of the conversation.</p>
+      <aside class="callout callout--warn">
+        <p class="callout-title">Common mistake</p>
+        <p>Treating the total project cost and the federal request as one number. They are separate facts, with separate keys, and the model prompt says that if the applicant gives one amount and it is unclear which it is, nothing should be recorded. A $15 million project that will request $6 million is compared with a program's limits by the <em>$6 million</em>.</p>
+      </aside>
+
+      <h2 id="routing">3. Comparing facts with requirements</h2>
+      <p>With the facts in hand, <code>assess</code> goes through every saved requirement and decides how to judge it. The comment at the top of the file is the whole plan, and the loop that follows is the plan as code:</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/assessment/assess.ts:186-200">for (const requirement of options.requirements.requirements) {
+  if (requirement.mandatory === false) { // @1
+    skipped.push({ requirementId: requirement.id, title: requirement.title, reason: 'optional or permissive wording, not a requirement' });
+    continue;
+  }
+  const variant = requirement.programVariant;
+  if (variant &amp;&amp; variant !== 'both' &amp;&amp; category &amp;&amp; category !== variant) { // @2
+    notApplicable.push({ requirementId: requirement.id, title: requirement.title, reason: `applies to ${variant} projects; this is a ${category} project` });
+    continue;
+  }
+
+  if (statesNoMatchRequired(requirement)) { // @3
+    skipped.push({ requirementId: requirement.id, title: requirement.title, reason: 'the notice states that nothing is required here, so nothing is asked' });
+    continue;
+  }</pre>
+      <ol class="code-notes">
+        <li><strong>Optional wording is not a requirement.</strong> "May" and "can" are set aside, with the reason recorded, and counted in the summary.</li>
+        <li><strong>A rule for another kind of project does not apply.</strong> A planning-only requirement, for a capital project, is listed as "not applicable", with the reason in words.</li>
+        <li><strong>A rule that says nothing is required</strong> ("no match is required") is set aside too, so the app never asks a question because of it.</li>
+      </ol>
+      <pre class="code" data-lang="ts" data-source="src/nofo/assessment/assess.ts:208-241">const outcome = evaluateCheck(effective, facts, derived); // @1
+if (outcome) {
+  if (outcome.applicability === 'not_applicable') {
+    notApplicable.push({ requirementId: requirement.id, title: requirement.title, reason: outcome.explanation });
+    continue;
+// ...
+  findings.push(
+    finding(requirement, {
+      status: outcome.status,
+      gap: outcome.gap,
+      method: 'deterministic', // @2
+      // Only a human-verified requirement makes a deterministic result more than provisional.
+      provisional: requirement.reviewStatus !== 'verified', // @3
+// ...
+const needed = TOPIC_FACTS[requirement.topic] ?? [];
+const missing = needed.filter((key) =&gt; !facts[key]);
+if (needed.length &gt; 0 &amp;&amp; missing.length &gt; 0) {
+  findings.push(finding(requirement, { status: 'unknown', method: 'none', explanation: `Cannot be evaluated yet: ${describeMissing(missing)} not stated.`, missingFacts: missing })); // @4
+  continue;
+}
+// ...
+if (modelEligible(requirement)) { // @5
+  toInterpret.push(requirement);</pre>
+      <ol class="code-notes">
+        <li><strong>First, try an exact check.</strong> If the requirement carries a machine-checkable limit, plain code decides it.</li>
+        <li><strong>The method is recorded:</strong> <code>deterministic</code>. A reader (and the page) can tell a code check from a model reading.</li>
+        <li><strong>Provisional unless a person verified the requirement.</strong> Code can compute exactly, but if the requirement it computed from was only extracted by a model, the result is only as good as that extraction.</li>
+        <li><strong>A rule that needs a fact the applicant has not stated is "unknown"</strong>, and says which fact is missing. This is what makes the follow-up questions possible.</li>
+        <li><strong>Free text left over goes to a model to read</strong>, but only eligibility, funding and some readiness topics. Everything else is a checklist item that stays unknown.</li>
+      </ol>
+
+      <h3 id="checks">Exact checks</h3>
+      <p>Here is the heart of an exact check: a minimum amount. It is ordinary comparison code, and notice how many of its lines are about <em>not</em> deciding:</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/assessment/checks.ts:141-166">case 'amount_min':
+case 'amount_max': {
+  const scope = situationFor({ area: check.appliesTo.areaType, category: check.appliesTo.grantCategory }, facts); // @1
+  if (scope.result === 'not_applicable') return { applicability: 'not_applicable', status: 'unknown', gap: false, explanation: scope.reason ?? '', factsUsed: scope.used, missingFacts: [] };
+  const request = facts.requestedFederalUsd?.value;
+  const used: FactKey[] = [...scope.used];
+  if (request === undefined) { // @2
+    return unknown(
+// ...
+      ['requestedFederalUsd', ...scope.missing],
+      used
+    );
+  }
+  used.push('requestedFederalUsd'); // @3
+  if (scope.result === 'undetermined') {
+// ...
+  const ok = check.kind === 'amount_min' ? request &gt;= check.amountUsd : request &lt;= check.amountUsd; // @4
+// ...
+  return {
+    applicability: 'applies',
+    status: ok ? 'supported' : 'conflict', // @5</pre>
+      <ol class="code-notes">
+        <li><strong>Does this requirement even cover this project?</strong> A minimum for capital projects depends on the category fact. If that is not stated, the answer is "undetermined".</li>
+        <li><strong>No request stated: unknown,</strong> asking for <code>requestedFederalUsd</code>. Not a pass, not a fail.</li>
+        <li><strong>Record which facts were used,</strong> so the finding can show them.</li>
+        <li><strong>The comparison itself:</strong> one line. The rest is care about when it may run.</li>
+        <li><strong>The status is only "supported" or "conflict" here,</strong> and only after every earlier question had an answer.</li>
+      </ol>
+      <p>Open <button class="shape" data-shape="check-cases">ten cases</button> in the shape box. They include the situations that teach the most: the same minimum, passed and failed; a missing request; a rule for capital projects when the category is not stated, or is planning; a federal share over the limit where the requirement mentions an exception (code says "needs specialist review", because a number cannot decide an exception); and a required document that does not exist yet, which is a <em>gap</em>, not a disqualifier. A test runs every row through the real function.</p>
+      <p>The shares come from simple arithmetic that states its own assumptions:</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/assessment/arithmetic.ts:36-48">// Unstated other federal funds are treated as none, and we say so.
+const other = otherRaw ?? 0; // @1
+const otherAssumed = request !== null &amp;&amp; otherRaw === null;
+if (otherAssumed) assumptions.push('Assumes no other federal funds, since none were stated.'); // @2
+
+const impliedTotal = request !== null &amp;&amp; match !== null ? request + other + match : null; // @3
+const totalUsed = total ?? impliedTotal;
+const totalSource = total !== null ? 'stated' : impliedTotal !== null ? 'implied' : null;
+// ...
+const federalSharePct = request !== null &amp;&amp; totalUsed !== null &amp;&amp; totalUsed &gt; 0 ? round2(((request + other) / totalUsed) * 100) : null; // @4</pre>
+      <ol class="code-notes">
+        <li><strong>Other federal funds not stated count as none,</strong> and the code says so.</li>
+        <li><strong>The assumption is added to a list that is always shown to the person,</strong> next to the result that depends on it. An invisible assumption is a hidden error.</li>
+        <li><strong>If the total project cost was not stated,</strong> the sum of the stated amounts is used, and that is said too.</li>
+        <li><strong>The federal share is (request + other federal funds) / total,</strong> the way funding notices define it, rounded to two decimals.</li>
+      </ol>
+      <p>The second block of <button class="shape" data-shape="check-cases">the same pop-up</button> shows the amounts: with a stated total, with an implied total, and with amounts that do not add up (which becomes a warning the person sees).</p>
+
+      <h3 id="interpret">When the model reads</h3>
+      <p>Some requirements cannot be computed. "Is this type of project on the list of ineligible activities?" depends on words. For those, and only those, the model is asked, with deliberately little to look at:</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/assessment/interpret.ts:19-29">export const MODEL_VISIBLE_FACTS: readonly FactKey[] = [ // @1
+  'applicantType',
+  'stateName',
+  'grantCategory',
+  'areaType',
+  'projectDescription',
+  'activities',
+  'designStatus',
+  'environmentalStatus',
+  'statedGaps',
+];</pre>
+      <ol class="code-notes">
+        <li><strong>The model sees the free-text facts and nothing else:</strong> not the amounts, not the yes/no deliverables. Numbers are judged by code, so changing the amount requested never needs a model call, and the model can never "round" a limit in the applicant's favor.</li>
+      </ol>
+      <pre class="code" data-lang="text" data-source="src/nofo/assessment/interpret.ts:75-80">- "unknown": the facts do not say enough. THIS IS THE DEFAULT. Use it whenever you would have to guess or assume. @1
+// ...
+1. Use only the facts given. Never assume a fact that was not stated. Absence of information is "unknown", never "supported" and never "conflict". @2
+2. "supported" and "conflict" must name the facts you relied on in factsUsed (keys from the facts you were given). With no fact to cite, the status must be "unknown". @3</pre>
+      <ol class="code-notes">
+        <li><strong>"Unknown" is the default,</strong> in capital letters in the prompt.</li>
+        <li><strong>Only the facts given.</strong> Absence of information is never "supported" and never "conflict".</li>
+        <li><strong>A decisive answer must name the facts it used,</strong> and with none to name it must be unknown.</li>
+      </ol>
+      <p>A prompt is a request, not a guarantee, so code applies the same rules again to whatever comes back:</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/assessment/interpret.ts:185-196">if (!ids.has(id) || results.has(id)) continue; // invented or repeated ids are ignored // @1
+// ...
+const used = Array.isArray(raw.factsUsed) ? (raw.factsUsed as unknown[]).filter((k): k is FactKey =&gt; typeof k === 'string' &amp;&amp; provided.has(k)) : []; // @2
+// ...
+if (status === 'supported' || status === 'conflict') { // @3
+  results.set(
+    id,
+    used.length &gt; 0 // @4
+      ? { status, explanation: explanation || 'See the cited facts.', factsUsed: used }
+      : { status: 'unknown', explanation: 'The model gave no stated fact to support a decision, so this stays unknown.', factsUsed: [] }
+  );</pre>
+      <ol class="code-notes">
+        <li><strong>An id that was not asked about, or one repeated, is ignored.</strong> The model cannot add findings.</li>
+        <li><strong>Facts it names are filtered to those that were really provided.</strong> A made-up fact key is dropped.</li>
+        <li><strong>"Supported" or "conflict" is accepted...</strong></li>
+        <li><strong>...only if at least one real fact is named.</strong> Otherwise it is rewritten as unknown, with a sentence saying why.</li>
+      </ol>
+      <p>Open <button class="shape" data-shape="interpret-checks">four requirements and a pretend answer</button>: a "conflict" that named no fact becomes "unknown", a "supported" that named a fact nobody provided becomes "unknown", an invented id and a repeated id are dropped, and only an honest "supported" and "needs specialist review" survive. Every model reading is stored with <code>method: 'llm'</code> and <code>provisional: true</code>, always.</p>
+
+      <h2 id="status">4. Unknown is not "not eligible"</h2>
+      <p>This is the rule the whole feature is built around, so it is worth saying in one place. A finding has one of four statuses:</p>
+      <table class="plain">
+        <thead><tr><th>Status</th><th>Means</th><th>Never means</th></tr></thead>
+        <tbody>
+          <tr><td><code>supported</code></td><td>What was stated looks consistent with this requirement.</td><td>"You are eligible." The applicant's statement was not verified, and the requirement may still be provisional.</td></tr>
+          <tr><td><code>conflict</code></td><td>What was stated may conflict with this requirement.</td><td>"You cannot apply." And with <code>gap: true</code> it means something still to prepare, not a disqualifier.</td></tr>
+          <tr><td><code>unknown</code></td><td>The facts needed are not stated yet. Which ones are listed in <code>missingFacts</code>.</td><td>A pass, or a fail. It is a request for information.</td></tr>
+          <tr><td><code>needs_specialist_review</code></td><td>A number or a list cannot settle it (an exception, a gray area, a legal reading).</td><td>A resolved question. It is handed to a person.</td></tr>
+        </tbody>
+      </table>
+      <p>Two more flags travel with every finding. <strong><code>provisional</code></strong> is true unless a person has verified the requirement <em>and</em> code made the decision; every model reading and every answer is provisional. <strong><code>method</code></strong> says who decided: <code>deterministic</code>, <code>llm</code>, <code>answer</code> (the applicant's own statement) or <code>none</code> (nothing evaluated yet). The page shows these labels, so nothing looks more certain than it is.</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/assessment/assess.ts:341-347">findings.sort((a, b) =&gt; {
+  const byStatus = STATUS_ORDER[a.status] - STATUS_ORDER[b.status]; // @1
+  if (byStatus !== 0) return byStatus;
+  if (a.gap !== b.gap) return a.gap ? 1 : -1; // real conflicts before preparation gaps // @2
+  const byMandatory = Number(b.mandatory === true) - Number(a.mandatory === true);
+  return byMandatory || a.title.localeCompare(b.title);
+});</pre>
+      <ol class="code-notes">
+        <li><strong>The most important are listed first:</strong> conflicts, then specialist reviews, then unknown, then supported.</li>
+        <li><strong>Real conflicts come before preparation gaps.</strong> The two are sorted apart so that a missing document never outranks a real eligibility problem.</li>
+      </ol>
+
+      <h2 id="questions">5. Choosing what to ask</h2>
+      <p>A question is asked only because a requirement could not be evaluated for lack of a fact, and each question carries the requirement (with its source quote) that makes the answer matter. There are two kinds:</p>
+      <ul>
+        <li><strong>Fixed questions.</strong> Templates over a fact the app reads (<em>"How much federal funding do you plan to request from this program?"</em>). Written by people, never by a model, so each one traces to a source.</li>
+        <li><strong>Detail questions.</strong> Made from the notice's own requirements that no fixed question covers. A model decides what kind of question fits (yes or no, a choice, a number, a short description) and words it from the requirement's own text, and code checks all of it.</li>
+      </ul>
+      <pre class="code" data-lang="ts" data-source="src/nofo/assessment/questions.ts:116-133">for (const finding of findings) {
+  if (finding.status !== 'unknown' || finding.missingFacts.length === 0) continue; // @1
+  for (const key of finding.missingFacts) {
+    if (skip.includes(key)) continue; // the applicant said they do not know this yet: do not ask again // @2
+    const name = GROUP_OF[key];
+    const group = groups.get(name) ?? { score: 0, keys: new Set&lt;FactKey&gt;(), because: [] };
+    group.keys.add(key);
+    group.because.push({ weight: weight(finding), finding });
+    groups.set(name, group);
+  }
+// ...
+  group.score = Math.max(...group.because.map((b) =&gt; b.weight)); // @3</pre>
+      <ol class="code-notes">
+        <li><strong>Only an unknown finding with a missing fact produces a question.</strong> If it can already be evaluated, nothing is asked.</li>
+        <li><strong>A fact the applicant set aside is not asked again.</strong> The "I don't know yet" button puts it in <code>skipFacts</code>, the requirement stays unknown, and the conversation moves on.</li>
+        <li><strong>Questions are ranked by the most consequential requirement waiting on the answer.</strong> One hard numeric limit outranks seven related checklist items; how many are waiting does not matter.</li>
+      </ol>
+
+      <h3 id="stages">The conversation has stages</h3>
+      <p>Asking forty questions at once feels like a form. So the conversation is a short consultation of at most <strong>three stages</strong>, one stage per message, ten questions at most in a stage: first who you are and whether the notice applies, then whether the money works, then whether you are ready. The stages are <em>planned for each grant</em>: a model reads all the requirements once, and proposes what to ask about, in what order. Then code repairs or rejects the plan.</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/assessment/stages.ts:190-223">for (const item of proposed as RawStage[]) {
+  const title = inspectReplyText(item?.title, text, { minChars: 4, maxChars: 100, maxParagraphs: 1 }).text; // @1
+  const why = inspectReplyText(item?.why, text, { minChars: 15, maxChars: 220, maxParagraphs: 1 }).text;
+  if (!title || !why) return null; // wording that fails the checks: use the default plan // @2
+// ...
+  for (const id of Array.isArray(item.requirementIds) ? item.requirementIds : []) {
+    if (typeof id === 'string' &amp;&amp; known.has(id) &amp;&amp; !placedIds.has(id)) { // @3
+      placedIds.add(id);
+      requirementIds.push(id);
+    }
+  }
+// ...
+for (const stage of stages.slice(1)) { // @4
+  const move = stage.requirementIds.filter((id) =&gt; known.get(id)?.category === 'eligibility');
+  stage.requirementIds = stage.requirementIds.filter((id) =&gt; !move.includes(id));
+  stages[0].requirementIds.push(...move);
+  const moveGroups = stage.questionGroups.filter((g) =&gt; FIRST_STAGE_GROUPS.has(g));
+  stage.questionGroups = stage.questionGroups.filter((g) =&gt; !FIRST_STAGE_GROUPS.has(g));
+  stages[0].questionGroups.push(...moveGroups);
+}</pre>
+      <ol class="code-notes">
+        <li><strong>The wording goes through the same text checks as every reply:</strong> no numbers that are not in the notice, no verdicts, no promises.</li>
+        <li><strong>Bad wording rejects the whole plan.</strong> The three default stages are used instead.</li>
+        <li><strong>Every id must exist and appear once.</strong> Invented ones are ignored.</li>
+        <li><strong>The hard rule:</strong> whatever the model decided, every requirement about who may apply is pulled into the first stage. A consultation must not talk about the money before it has settled whether the applicant can apply at all.</li>
+      </ol>
+      <p>The plan is made when requirements are extracted (<code>yarn nofo:stages</code> runs automatically after extraction) and saved as <code>stages.json</code>. The web server only <em>reads</em> it. If it is missing or was made from different requirements (a hash says so), the defaults are used:</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/service.ts:189-216">const result = await assess({ // @1
+// ...
+const savedPlan = await store.readStages(opportunityId); // @2
+const stagePlan = savedPlan &amp;&amp; savedPlan.requirementsHash === requirementsHash(requirements) ? savedPlan : defaultStagePlan(requirements); // @3
+// ...
+const plan = pickStage([openIn(1), openIn(2), openIn(3)], parsed.data.round ?? 0, parsed.data.readMessage !== false); // @4
+// ...
+const fixed = stageFixed.slice(0, plan.size); // @5
+// ...
+const candidates = stageDetails.slice(0, room); // @6</pre>
+      <ol class="code-notes">
+        <li><strong>The comparison runs first,</strong> so the questions are chosen from fresh findings.</li>
+        <li><strong>The saved plan is read.</strong></li>
+        <li><strong>A stale plan is not used.</strong> Its hash must match the requirements, or the defaults replace it.</li>
+        <li><strong>One stage is picked from how many questions are open in each.</strong> See below.</li>
+        <li><strong>Fixed questions come first,</strong> up to the stage's size, because they unlock exact checks.</li>
+        <li><strong>Detail questions fill the rest.</strong> Everything else stays open and can be answered from the Answers drawer.</li>
+      </ol>
+      <pre class="code" data-lang="ts" data-source="src/nofo/assessment/questions.ts:99-106">export function pickStage(openByStage: readonly [number, number, number], previousStage: number, newMessage: boolean): { stage: 0 | 1 | 2 | 3; size: number } {
+  const first = newMessage ? previousStage + 1 : Math.max(previousStage, 1); // @1
+  for (let stage = first; stage &lt;= MAX_QUESTION_ROUNDS; stage++) {
+    const open = openByStage[stage - 1];
+    if (open &gt; 0) return { stage: stage as 1 | 2 | 3, size: Math.min(MAX_ROUND_SIZE, open) }; // @2
+  }
+  return { stage: 0, size: 0 }; // @3
+}</pre>
+      <ol class="code-notes">
+        <li><strong>A new message moves on;</strong> re-checking an answer stays where it is.</li>
+        <li><strong>The first stage with anything open is asked,</strong> up to ten questions. A stage with nothing open is skipped.</li>
+        <li><strong>After stage 3, nothing more is asked.</strong> What is still open stays unknown. The conversation always ends.</li>
+      </ol>
+      <p>Open <button class="shape" data-shape="stage-cases">the stage cases</button> and read both blocks: six situations for the picker, and a proposed plan that code repaired (the money first, an invented id and some requirements left out), plus one that code rejected because its words made a promise. Both are run through the real code by a test.</p>
+
+      <h2 id="answers">6. Answers, and what they can change</h2>
+      <p>The applicant can answer a question in the chat or from the Answers drawer. A detail answer is the applicant's own statement (yes, no, not sure, a choice, a number, or a description), and it is read the same way facts are: the model proposes, and code checks that the quote is in what the <em>applicant</em> said and that it answers a question that was actually open. Then comes the part that is easy to get wrong, so it has careful rules:</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/assessment/assess.ts:90-108">if (!hit || hit.answer.answer === 'unsure' || f.status !== 'unknown' || f.method === 'deterministic') return f; // @1
+// ...
+const gap = f.category === 'readiness' || f.category === 'application'; // @2
+// ...
+const decided = (status: 'supported' | 'conflict' | 'needs_specialist_review', explanation: string): Finding =&gt; ({
+  ...f,
+  status,
+  gap: status === 'conflict' ? gap : false,
+  method: 'answer' as const, // @3
+  provisional: true, // @4
+  explanation,
+  factsUsed: [],
+  missingFacts: [],
+});
+// ...
+  if (a.answer === 'yes') return decided('supported', `You answered yes to: "${question}" ${note}`); // @5</pre>
+      <ol class="code-notes">
+        <li><strong>An answer changes only a requirement that is still unknown.</strong> A code check is never overridden, and neither is a model's reading. "Not sure" changes nothing.</li>
+        <li><strong>A "no" to a readiness or application item is a gap,</strong> something to prepare. A "no" to an eligibility item is a conflict.</li>
+        <li><strong>The method is marked <code>'answer'</code>,</strong> so the page can say "from your own statement".</li>
+        <li><strong>Always provisional.</strong> There is no way for an answer to produce a settled result.</li>
+        <li><strong>A yes counts as "supported",</strong> and the explanation quotes the question beside the answer: <em>You answered yes to: "…" That is your own statement; it has not been checked against the notice.</em></li>
+      </ol>
+      <p>Open <button class="shape" data-shape="answer-effects">nine answers</button>. A number is compared by code with the figure the requirement states, a choice counts as the option that was marked meets, does not meet or unclear when the question was made, and a description is only recorded in the applicant's words and sent to specialist review.</p>
+
+      <h2 id="result">7. What comes back</h2>
+      <p>The turn ends by assembling a result. Four parts are worth knowing:</p>
+      <ul>
+        <li><strong><code>changes</code>.</strong> A plain sentence about what moved since the last message, written by code from the statuses the page sent back: <em>"Since your last message: 1 item settled (…), and 1 new concern (…)."</em> It is a comparison of two lists of statuses, with no model.</li>
+        <li><strong><code>advisory</code>.</strong> The "where you stand" line, three counts, the key findings and next steps, all written by code from the findings. It never calls a model, so it cannot add a requirement, a number or a source.</li>
+        <li><strong><code>reply</code>.</strong> The conversational text, which is the one piece a model writes.</li>
+        <li><strong>The rest:</strong> findings, questions, facts, answers, warnings. See <button class="shape" data-shape="assess-turn-result">the result's fields</button>.</li>
+      </ul>
+      <pre class="code" data-lang="ts" data-source="src/nofo/assessment/changes.ts:19-28">export function diffFindings(previous: Record&lt;string, FindingStatus&gt; | undefined, findings: Finding[]): Changes | null {
+  if (!previous || Object.keys(previous).length === 0) return null; // @1
+  const settled: string[] = [];
+  const concerns: string[] = [];
+  for (const f of findings) {
+    const before = previous[f.requirementId];
+    if (!before || before === f.status) continue; // @2
+    if (f.status === 'supported') settled.push(f.title); // @3
+    else if ((f.status === 'conflict' || f.status === 'needs_specialist_review') &amp;&amp; (before === 'unknown' || before === 'supported')) concerns.push(f.title); // @4
+  }</pre>
+      <ol class="code-notes">
+        <li><strong>No previous statuses, no comparison.</strong> The first message has nothing to compare with.</li>
+        <li><strong>Only requirements that changed status count.</strong></li>
+        <li><strong>Anything that became supported is "settled".</strong></li>
+        <li><strong>A new concern is a requirement that became a conflict or a specialist item,</strong> coming from unknown or supported. A concern that was already there is not repeated.</li>
+      </ol>
+      <pre class="code" data-lang="ts" data-source="src/nofo/advisory.ts:74-99">const conflicts = f.filter((x) =&gt; x.status === 'conflict' &amp;&amp; !x.gap); // @1
+const gaps = f.filter((x) =&gt; x.status === 'conflict' &amp;&amp; x.gap); // @2
+const specialist = f.filter((x) =&gt; x.status === 'needs_specialist_review');
+const unknown = f.filter((x) =&gt; x.status === 'unknown');
+const supported = f.filter((x) =&gt; x.status === 'supported');
+// ...
+const parts: string[] = [];
+if (conflicts.length) parts.push(withRelated(conflicts.length, 'possible conflict', 'possible conflicts', conflictGroups));
+if (gaps.length) parts.push(withRelated(gaps.length, 'preparation gap', 'preparation gaps', gapGroups));
+if (specialist.length) parts.push(`${withRelated(specialist.length, 'item', 'items', specialistGroups)} needing specialist review`);
+parts.push(`${plural(supported.length, 'condition that looks', 'conditions that look')} supported by what you stated`);
+parts.push(`${unknown.length} not yet evaluated`); // @3
+const headline = `Of ${f.length} requirements considered: ${parts.join(', ')}.`; // @4</pre>
+      <ol class="code-notes">
+        <li><strong>A conflict that is not a gap</strong> is counted as a possible conflict.</li>
+        <li><strong>A conflict that is a gap</strong> is counted as a preparation gap. Different words, different advice.</li>
+        <li><strong>Unknowns are counted in their own right,</strong> "not yet evaluated". The summary never hides them inside "fine".</li>
+        <li><strong>The headline is assembled from the counts,</strong> using wording like "possible conflict" and "looks supported by what you stated".</li>
+      </ol>
+
+      <h3 id="reply">The one piece a model writes</h3>
+      <p>The conversational reply is written by the model from only what code has already checked: the facts, the findings with their status, the questions and what changed. It is never shown the notice. That limits what it can get wrong, and code then checks what it wrote with the reply checks from the model lesson (no dollar amount or number not in the material, no verdict on the applicant, no prediction, no markup or links, a question when one is due):</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/assessment/reply.ts:208-225">const shown = replyFindings(input.advisory, input.findings, input.questions); // @1
+const fallback = (reason: string): AssessReply =&gt; codeReply(input, shown, reason);
+if (!llm) return fallback('no_model'); // @2
+// ...
+  if (!checked.text) return fallback(checked.reason ?? 'rejected'); // @3
+// ...
+  if (!handles.every((h) =&gt; typeof h === 'string' &amp;&amp; byHandle.has(h))) return fallback('unknown_finding'); // @4
+// ...
+  if (shown.some((f) =&gt; f.kind !== KIND.supported) &amp;&amp; mentions.length === 0) return fallback('no_findings_cited');
+  return { text: checked.text, source: 'model', mentions }; // @5</pre>
+      <ol class="code-notes">
+        <li><strong>The findings it may mention</strong> are a short, ranked selection chosen by code.</li>
+        <li><strong>No model configured: use the template.</strong></li>
+        <li><strong>Text that fails the checks is replaced by the template</strong> written from the same material.</li>
+        <li><strong>It must name only findings it was shown.</strong> A handle that does not exist fails the reply.</li>
+        <li><strong>The result says who wrote it.</strong> <code>source: 'model'</code> only after every check passed, otherwise <code>'code'</code> and a short reason (a fixed word such as <code>number</code> or <code>no_model</code>, never text).</li>
+      </ol>
+      <pre class="code" data-lang="ts" data-source="src/nofo/service.ts:228-257">const advisory = buildAdvisory(result, questions); // @1
+// ...
+const [reply, suggestedReply] = await Promise.all([ // @2
+  writeReply(
+// ...
+  writeSuggestedReply({ opportunityTitle, facts, questions }, llm), // @3
+]);</pre>
+      <ol class="code-notes">
+        <li><strong>The advisory is built first,</strong> from the findings and questions, in plain code.</li>
+        <li><strong>The reply and a made-up example answer are written at the same time.</strong> They do not depend on each other, so <code>Promise.all</code> runs both calls together and the turn is no slower than the slower one.</li>
+        <li><strong>The example answer</strong> (shown in the Answers drawer) is also model-written, also checked, and labelled "an example you can copy". It is made up and says so.</li>
+      </ol>
+
+      <aside class="callout callout--try">
+        <p class="callout-title">Try it</p>
+        <p>You can run a whole turn from the terminal without the browser. Use an opportunity that is prepared (the committed demos are). The command prints the facts it kept, the findings with their status, the questions and the summary. Edit the sentence and see what changes.</p>
+        <pre class="code" data-lang="bash" data-illustrative>yarn nofo:assess &lt;uuid&gt; --say "We are a city police department. We would ask for about $15 million."
+yarn nofo:assess &lt;uuid&gt; --say "We are a city. We would ask for $1 million."   # try a request below a minimum
+yarn nofo:stages &lt;uuid&gt;                    # (re)plan the stages for this grant</pre>
+        <p>Then try this in the browser: say only "We are a city" and look at how many findings are unknown, and which questions are asked first. Answer one, and read the "since your last message" line.</p>
+      </aside>
+
+      <details class="deep-dive">
+        <summary>Deep dive: why not let the model decide eligibility directly?</summary>
+        <p>It would be simpler to give a model the notice and the project and ask "is this eligible?". It would also be wrong in the ways that matter most. A model is fluent and confident whether it is right or not, it cannot show which sentence it relied on in a way code can verify, and a changed number could change the answer in a way no one can trace. Splitting the work makes each part checkable: the notice's requirements come with quotes that code found in the source, the applicant's facts come with quotes that code found in their own words, and a number is compared by a line of code that a test exercises. The model is left with what it is good at (reading free text, wording a question), under checks, and it is labelled where it is used. The cost is a more complicated app. The benefit is that every sentence it shows can be traced to a source or to a rule.</p>
+      </details>
+      <details class="deep-dive">
+        <summary>Deep dive: what Assess does not do</summary>
+        <p>It does not decide eligibility, predict whether an award will be made, rank grants by how competitive they are, draft an application, or check the content of a document (a benefit-cost analysis is only "reported complete"). It also cannot know what the notice does not say, or what an amendment published elsewhere changed: the package coverage and the "preliminary" label are there to say so. Every part of its output is described as preliminary for the same reason.</p>
+      </details>
+
+      <details class="check">
+        <summary>Check your understanding: the applicant has not said how much they will request. What does a "minimum request" requirement show, and why?</summary>
+        <p><em>Answer: unknown, with <code>requestedFederalUsd</code> as the missing fact. Missing information is never a pass and never a fail, and the missing fact is what makes the app ask the question.</em></p>
+      </details>
+      <details class="check">
+        <summary>Check your understanding: the model proposes a fact with the quote "requests of about $20 million", which the assistant said earlier. What happens?</summary>
+        <p><em>Answer: it is rejected. A quote has to be found in something the applicant said, and the assistant's words are never a source of facts, so no fact is stored.</em></p>
+      </details>
+      <details class="check">
+        <summary>Check your understanding: the applicant answers "yes" to a question about a requirement that code has already marked as a conflict. What changes?</summary>
+        <p><em>Answer: nothing. An answer changes only a requirement that is still unknown. A code check (and a model's reading) is never overridden by a yes.</em></p>
+      </details>
+      <details class="check">
+        <summary>Check your understanding: a benefit-cost analysis is required and the applicant says it has not been done. Is that "not eligible"?</summary>
+        <p><em>Answer: no. It is a conflict marked <code>gap: true</code>: a required deliverable that does not exist yet. It is shown as something to prepare, sorted after real eligibility conflicts, and described as "an application preparation gap, not a disqualifier".</em></p>
+      </details>
+      <details class="check">
+        <summary>Check your understanding: why does the server validate the facts the page sends back?</summary>
+        <p><em>Answer: because the server is stateless and the page could send anything, edited or invented. Every fact is checked against a strict schema again, and anything that does not fit is rejected. Facts the page has stored are trusted no more than a download.</em></p>
+      </details>
+
+      <h2 id="recap">Recap: data in, data out</h2>
+      <table class="plain">
+        <thead><tr><th></th><th>What</th></tr></thead>
+        <tbody>
+          <tr><td>In</td><td>One to 40 messages and the state the page carries: <button class="shape" data-shape="assess-request">the request</button>. The saved requirements are read from disk.</td></tr>
+          <tr><td>Steps</td><td>Validate, read facts (model proposes, code keeps those with proof), read answers, compare (exact checks by code; free text read by a model and checked), pick the stage and the questions, build the summary and "what changed", write and check the reply.</td></tr>
+          <tr><td>Out</td><td><button class="shape" data-shape="assess-turn-result">The result</button>: facts, findings, questions, summary, a labelled reply, and warnings.</td></tr>
+          <tr><td>Rules</td><td>Unknown is not "not eligible". Facts need the applicant's own words. A number is compared by code. An answer never overrides a check. Every model reading and every answer is provisional. Everything is preliminary.</td></tr>
+        </tbody>
+      </table>
+      <p>Where to look in the code: <code>src/nofo/service.ts</code> (<code>assessTurn</code>), <code>src/nofo/assessment/</code> (<code>facts.ts</code>, <code>assess.ts</code>, <code>checks.ts</code>, <code>arithmetic.ts</code>, <code>interpret.ts</code>, <code>questions.ts</code>, <code>detail-questions.ts</code>, <code>answers.ts</code>, <code>stages.ts</code>, <code>changes.ts</code>, <code>reply.ts</code>, <code>schemas.ts</code>), <code>src/nofo/advisory.ts</code> and <code>src/nofo/reply-check.ts</code>. Each has a test file beside it. The page that shows all this is the next lesson: <a href="/learn/the-browser.html">The browser side</a>.</p>
+    </main>
+  </div>
+  <script src="/vendor/highlightjs/highlight.min.js"></script>
+  <script src="/learn/learn-util.js"></script>
+  <script src="/learn/learn-pages.js"></script>
+  <script src="/learn/glossary-data.js"></script>
+  <script src="/learn/learn-shapes.js"></script>
+  <script src="/learn/learn.js"></script>
+  <script src="/js/floating-menu.js"></script>
+</body>
+</html>

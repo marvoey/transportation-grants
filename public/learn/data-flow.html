@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+  <link rel="icon" href="/favicon.ico?v=2" sizes="any">
+  <title>The journey of a request · Learn how GrantFlow works</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/theme-afs.css">
+  <link rel="stylesheet" href="/css/floating-menu.css">
+  <link rel="stylesheet" href="/css/learn.css">
+</head>
+<body data-page="data-flow">
+  <a class="skip-link" href="#content">Skip to the lesson</a>
+  <header class="learn-header" id="learnHeader"></header>
+  <div class="learn-layout">
+    <nav class="learn-sidebar" id="learnSidebar" aria-label="Lessons"></nav>
+    <main class="learn-article" id="content" tabindex="-1">
+      <noscript><p class="callout callout--warn">These lessons use JavaScript for the pop-up boxes, the code highlighting and the menu. Without it you can still read the text, but the pop-ups will not open. <a href="/learn/">Start page</a>.</p></noscript>
+
+      <p class="lesson-meta" data-lesson-meta></p>
+      <h1>The journey of a request</h1>
+      <p class="lesson-lead">This is the map for everything else. We follow one message from the moment a person presses Send, through the server, the grants API and the language model, and back to the screen, and at every step you can open a pop-up to see the exact data that goes in and comes out.</p>
+
+      <aside class="callout callout--goal">
+        <p class="callout-title">In this lesson</p>
+        <ul>
+          <li>The four players and what each one is responsible for.</li>
+          <li>The nine steps of a Find grants request, and the five of an Assess turn.</li>
+          <li>The shape of the important data: requests, the profile, search filters, API answers, the streamed lines, facts and findings.</li>
+          <li>What the language model returns, how that text is turned into checked data, and what happens when it fails the checks.</li>
+          <li>What the app saves on disk.</li>
+        </ul>
+        <p>No prerequisites. Open every pop-up: that is where the data is.</p>
+      </aside>
+
+      <h2 id="map">The four players</h2>
+      <p>Four programs take part, on three different machines. Knowing who is who makes every later step easier to follow.</p>
+      <ul class="flow-legend">
+        <li><span class="who who-you">Browser</span> the page the person uses (HTML, CSS and JavaScript in <code>public/</code>)</li>
+        <li><span class="who who-code">GrantFlow server</span> a Node.js program using <button class="term" data-term="express">Express</button> (in <code>src/</code>)</li>
+        <li><span class="who who-api">Simpler.Grants.gov</span> the public grants <button class="term" data-term="api">API</button></li>
+        <li><span class="who who-model">Anthropic API</span> the <button class="term" data-term="llm">language model</button></li>
+      </ul>
+      <p>The browser never talks to the grants API or the model. Only the server does, because only the server may hold the <button class="term" data-term="api-key">API keys</button>. The browser asks the server, and the server does the rest.</p>
+      <p>On every step below, the coloured edge shows who does the work: grey for the person or the browser, green for the app's own code, pink for the model and yellow for the outside API.</p>
+
+      <h2 id="find">Follow a Find grants request</h2>
+      <p>The person has typed: <em>"We are a city police department. We want to buy an intelligent transportation system for our traffic signals. We would ask for about $15 million."</em> and pressed Send. <strong>Click each step</strong> to open its data.</p>
+      <ol class="flow">
+        <li class="actor-you"><button class="hop" data-hop="find-request"><span class="hop-num">1</span><span><span class="hop-title">The page sends the request</span><span class="hop-sub">POST /api/nofo/discover?stream=1, with the person's words as a JSON body</span></span><span class="hop-open">See the data</span></button></li>
+        <li class="actor-code"><button class="hop" data-hop="find-express"><span class="hop-num">2</span><span><span class="hop-title">Express checks the request</span><span class="hop-sub">Middleware, rate limit, validation. Refusals are plain JSON errors.</span></span><span class="hop-open">See the data</span></button></li>
+        <li class="actor-model"><button class="hop" data-hop="find-profile-call"><span class="hop-num">3</span><span><span class="hop-title">The model reads the description (call 1)</span><span class="hop-sub">Free text in, a small JSON profile out. Code then checks every quote.</span></span><span class="hop-open">See the data</span></button></li>
+        <li class="actor-code"><button class="hop" data-hop="find-plan"><span class="hop-num">4</span><span><span class="hop-title">Code builds the search</span><span class="hop-sub">Profile in, one to three request bodies out. No model here.</span></span><span class="hop-open">See the data</span></button></li>
+        <li class="actor-api"><button class="hop" data-hop="find-simpler"><span class="hop-num">5</span><span><span class="hop-title">The server calls Simpler.Grants.gov</span><span class="hop-sub">POST /v1/opportunities/search with the key in a header; the answer is checked</span></span><span class="hop-open">See the data</span></button></li>
+        <li class="actor-code"><button class="hop" data-hop="find-rank"><span class="hop-num">6</span><span><span class="hop-title">Code scores and writes the reasons</span><span class="hop-sub">Candidates in, a short list with reasons and cautions out</span></span><span class="hop-open">See the data</span></button></li>
+        <li class="actor-model"><button class="hop" data-hop="find-model-text"><span class="hop-num">7</span><span><span class="hop-title">The model writes two short texts (calls 2 and 3)</span><span class="hop-sub">An explanation and a reply; code checks them or uses a template</span></span><span class="hop-open">See the data</span></button></li>
+        <li class="actor-code"><button class="hop" data-hop="find-stream"><span class="hop-num">8</span><span><span class="hop-title">The server streams the answer</span><span class="hop-sub">Progress lines while it works, then one result line (NDJSON)</span></span><span class="hop-open">See the data</span></button></li>
+        <li class="actor-you"><button class="hop" data-hop="find-browser"><span class="hop-num">9</span><span><span class="hop-title">The page reads the stream and draws it</span><span class="hop-sub">Chunks to lines to steps, shown with textContent</span></span><span class="hop-open">See the data</span></button></li>
+      </ol>
+      <aside class="callout">
+        <p class="callout-title">A detail about step 3</p>
+        <p>After the model has read the description, the app may decide that it knows too little (for example, it does not yet know who is applying). In that case the answer is not a list but up to two short questions (the response has <code>stage: "ask"</code>), and the search is held back. The page sends the next message and the loop starts again. The person can always choose "Search now" to skip the questions. The nine steps above are the path that ends in a list (<code>stage: "results"</code>).</p>
+      </aside>
+      <details class="check">
+        <summary>Check your understanding: in which of the nine steps is the <button class="term" data-term="api-key">API key</button> used?</summary>
+        <p>Step 5 for the grants key (sent as a header to Simpler.Grants.gov) and steps 3 and 7 for the model key (used by the Anthropic SDK). The browser never sees either: steps 1 and 9 happen entirely with the GrantFlow server.</p>
+      </details>
+
+      <h2 id="express">Inside step 2: what Express does with a request</h2>
+      <p><button class="term" data-term="express">Express</button> passes each request through a chain of functions called <button class="term" data-term="middleware">middleware</button>, in the order they were registered. Order is everything, as you can see in the setup code:</p>
+      <pre class="code" data-lang="ts" data-source="src/web/api-server.ts:25-50">app.use(cors({ // @1
+  origin: process.env.CORS_ORIGINS?.split(',') || '*',
+  credentials: true,
+}));
+app.use(express.json()); // @2
+app.use(express.urlencoded({ extended: true }));
+
+// Logging middleware
+app.use((req, res, next) =&gt; { // @3
+  logger.info(`${req.method} ${req.path}`);
+  next(); // @4
+});
+
+// Serve static files from public directory
+const publicPath = join(__dirname, '../../public');
+app.use(express.static(publicPath)); // @5
+logger.info(`Serving static files from ${publicPath}`);
+
+// Project documentation (README.md, CLAUDE.md and the markdown files in docs/), read-only.
+app.use('/docs', createDocsRouter());
+
+// Find grants and Assess: reads locally ingested packages and calls the language model; has its own rate limits.
+app.use('/api/nofo', createNofoRouter()); // @6
+
+// Error handling middleware (must be last)
+app.use(errorHandler); // @7</pre>
+      <ol class="code-notes">
+        <li><strong>CORS headers.</strong> Browsers block a web page from calling a server on a different address unless that server says it is allowed. This line adds the "allowed" headers: the origins listed in the <code>CORS_ORIGINS</code> setting, or any origin when it is not set.</li>
+        <li><strong>Read JSON bodies.</strong> Without this line <code>req.body</code> would be empty. It turns a JSON request body into a JavaScript object, and refuses bodies over a default size limit.</li>
+        <li><strong>A custom middleware: logging.</strong> Only the method and path are logged (for example <code>POST /api/nofo/discover</code>), never the body, because the body contains what the person wrote.</li>
+        <li><strong><code>next()</code> hands the request to the next function.</strong> A middleware that forgets to call <code>next()</code> (and does not answer) leaves the request hanging forever.</li>
+        <li><strong>Static files.</strong> Anything in <code>public/</code> is served as it is, for example <code>chat.html</code>. This is also how these lessons are served: they are plain files in <code>public/learn/</code>.</li>
+        <li><strong>The API routes.</strong> Requests whose path starts with <code>/api/nofo</code> go to the router in <code>src/web/routes/nofo.ts</code>.</li>
+        <li><strong>The error handler is last.</strong> Express recognises an error handler by its four parameters, and it only receives errors from middleware registered <em>before</em> it. That is why it sits at the end.</li>
+      </ol>
+      <p>Each route then adds its own protection. The discover route has a <button class="term" data-term="rate-limit">rate limiter</button> in front of it, and its function is wrapped in <code>asyncHandler</code>:</p>
+      <pre class="code" data-lang="ts" data-source="src/web/routes/nofo.ts:265-268">router.post(
+  '/discover',
+  discoverLimiter, // @1
+  asyncHandler(async (req: Request, res: Response) =&gt; { // @2</pre>
+      <ol class="code-notes">
+        <li><strong>Middleware for just this route.</strong> Anything between the path and the final function runs first. The limiter counts requests per caller and answers <code>429</code> when they exceed the limit.</li>
+        <li><strong>The route function.</strong> It is <code>async</code>, so it is wrapped to forward failures to the error handler (see the start page for how <code>asyncHandler</code> works).</li>
+      </ol>
+      <pre class="code" data-lang="ts" data-source="src/web/routes/nofo.ts:74-82">function limiter(limit: number, windowMs: number, message: string) {
+  return rateLimit({ // @1
+    windowMs,
+    limit,
+    standardHeaders: true, // @2
+    legacyHeaders: false,
+    message: { success: false, error: message, code: 'RATE_LIMIT_EXCEEDED', retryable: true }, // @3
+  });
+}</pre>
+      <ol class="code-notes">
+        <li><strong>A small wrapper around a maintained library</strong> (<code>express-rate-limit</code>). The project does not write its own counter.</li>
+        <li><strong>Standard headers.</strong> The answer tells a well-behaved client how many requests it has left and when the window resets.</li>
+        <li><strong>The refusal uses the same envelope as every other error.</strong> The page can handle it with the same code as any failure.</li>
+      </ol>
+
+      <h2 id="assess">Follow an Assess turn</h2>
+      <p>Assess works on a funding notice that has already been prepared (its documents downloaded and its requirements extracted). The person describes the project in conversation. Here are the five steps of one turn. The route is <code>POST /api/nofo/assess</code>, and it also streams its progress with <code>?stream=1</code>.</p>
+      <ol class="flow">
+        <li class="actor-you"><button class="hop" data-hop="assess-request"><span class="hop-num">1</span><span><span class="hop-title">The page sends the conversation and what it remembers</span><span class="hop-sub">The server keeps no memory: the page sends facts, answers and statuses back each time</span></span><span class="hop-open">See the data</span></button></li>
+        <li class="actor-model"><button class="hop" data-hop="assess-fact"><span class="hop-num">2</span><span><span class="hop-title">The model proposes facts; code keeps only quoted ones</span><span class="hop-sub">Each fact needs the applicant's own words, verified in code</span></span><span class="hop-open">See the data</span></button></li>
+        <li class="actor-code"><button class="hop" data-hop="assess-finding"><span class="hop-num">3</span><span><span class="hop-title">Code compares facts with the requirements</span><span class="hop-sub">Findings: supported, conflict, unknown or needs specialist review</span></span><span class="hop-open">See the data</span></button></li>
+        <li class="actor-model"><button class="hop" data-hop="find-model-text"><span class="hop-num">4</span><span><span class="hop-title">The model writes the opening reply; code checks it</span><span class="hop-sub">The same text checks as Find grants, with a template if it fails</span></span><span class="hop-open">See the checks</span></button></li>
+        <li class="actor-code"><button class="hop" data-hop="find-stream"><span class="hop-num">5</span><span><span class="hop-title">Progress and the result are streamed back</span><span class="hop-sub">The same NDJSON line types as Find grants</span></span><span class="hop-open">See the data</span></button></li>
+      </ol>
+      <aside class="callout callout--why">
+        <p class="callout-title">Why the server remembers nothing</p>
+        <p>The page carries the facts, the answers and the last statuses and sends them with each message. That makes the server simple (nothing to store or clean up, no session to lose when it restarts), but it also means the server must <em>re-check everything</em> it receives, because anyone can send anything. That is why the page-sent facts are validated again, with their quotes.</p>
+      </aside>
+
+      <h2 id="shapes">The structures to know</h2>
+      <p>A handful of data shapes appear all over the project. Click one to see a real example and a table saying who fills in each field and how it is checked.</p>
+      <ul>
+        <li><button class="shape" data-hop="find-request">DiscoverInput</button> what the page sends for a search.</li>
+        <li><button class="shape" data-shape="profile-shape">ProjectProfile</button> what code understood about the project, with the applicant's own words as evidence.</li>
+        <li><button class="shape" data-hop="find-express">Error envelope</button> the standard shape of every failure.</li>
+        <li><button class="shape" data-shape="progress-event-shape">ProgressEvent</button> one step of a streamed job.</li>
+        <li><button class="shape" data-hop="find-rank">ShortlistItem</button> one listing in the result.</li>
+        <li><button class="shape" data-hop="assess-fact">Fact</button> one thing the applicant said, with proof.</li>
+        <li><button class="shape" data-hop="assess-finding">Finding</button> code's statement about one requirement.</li>
+      </ul>
+      <p>Look at the "Filled in by" column in those tables. The same three-way split appears everywhere:</p>
+      <ul class="flow-legend">
+        <li><span class="who who-you">You</span> typed it</li>
+        <li><span class="who who-model">Model</span> proposed it</li>
+        <li><span class="who who-code">Code</span> wrote it or verified it</li>
+      </ul>
+      <p>Anything the model proposes is checked by code before it counts. That is Rule 1 from the start page, and the next section shows what it looks like.</p>
+
+      <h2 id="llm">What the model returns, and what happens to it</h2>
+      <p>Every model call in GrantFlow follows the same five-stage pipeline. The model's answer is only the first stage. The next four are ordinary code.</p>
+      <ol>
+        <li><strong>Text arrives.</strong> The API answer holds a list of content blocks. The code joins the text blocks into one string (the previous lesson showed the code). With <button class="term" data-term="structured-output">structured output</button> that string is supposed to be JSON.</li>
+        <li><strong>Parse.</strong> <code>JSON.parse</code> turns the string into a value. If it throws, the call has failed: use the fallback.</li>
+        <li><strong>Check the shape.</strong> Is it the object we asked for? Some calls use a <button class="term" data-term="zod">Zod</button> schema, others check field by field.</li>
+        <li><strong>Check the claims.</strong> Is the quoted sentence really in the source? Is the number inside its quote? Does the handle <code>L1</code> refer to a real listing? Does the text contain a verdict, a link or a number that was never in the material?</li>
+        <li><strong>Accept or fall back.</strong> A passing answer is used and labelled "written by the language model". A failing one is replaced by a <button class="term" data-term="fallback">template</button> written in code, and the result says which one you are looking at.</li>
+      </ol>
+      <p>Stage 4 for the profile call is a short function. Read it with the example in mind: the model says the applicant is a "state" and quotes "state department of transportation", and the applicant never wrote those words.</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/discovery/profile.ts:240-254">const quotedFact = &lt;T&gt;(name: string, raw: unknown, accept: (value: unknown, quote: string) =&gt; T | null): { value: T; quote: string } | undefined =&gt; {
+  const item = (raw ?? {}) as WireFact;
+  if (item.present !== true) return undefined; // @1
+  const quote = typeof item.quote === 'string' ? item.quote.trim() : '';
+  if (!findQuote(quote, keys)) { // @2
+    rejected.push(`${name}: no verbatim quote from the applicant`);
+    return undefined;
+  }
+  const value = accept(item.value, quote); // @3
+  if (value === null) {
+    rejected.push(`${name}: value not supported by the quote`);
+    return undefined;
+  }
+  return { value, quote: quote.slice(0, 1000) }; // @4
+};</pre>
+      <ol class="code-notes">
+        <li><strong>"Not present" is a normal answer.</strong> The schema made the model fill every field, and <code>present: false</code> is how it says "the applicant did not say". Nothing is guessed.</li>
+        <li><strong>The quote check.</strong> <code>keys</code> holds the applicant's own messages in a normalised form (case and spacing). If the quote is not found in them, the fact is thrown away and the reason is recorded. The assistant's own earlier text is never searched, only the applicant's.</li>
+        <li><strong>The value must agree with the quote.</strong> <code>accept</code> is a small function per kind of fact: for a dollar amount, the number must appear inside the quote; for a category, it must be one of the allowed words.</li>
+        <li><strong>Only checked facts survive.</strong> The result is bounded in length. Everything downstream works with these, never with the raw model output.</li>
+      </ol>
+      <p>You can see this happen to real example data in <button class="shape" data-hop="find-profile-call">the first model call</button>: it shows the response, the checked profile, and a second response where the model invents an applicant type, with the rejection the code records.</p>
+      <details class="deep-dive">
+        <summary>Deep dive: all the model calls at a glance</summary>
+        <p>GrantFlow has twelve prompts. Eleven are listed here (the reply and the example reply are counted together). Each is described in full in <code>docs/NOFO_AI_USAGE.md</code>, and <a href="/learn/llm-basics.html#map">the model lesson</a> puts them on one page and shows the checks.</p>
+        <table class="plain">
+          <thead><tr><th>Call</th><th>The model's job</th><th>What code does with it</th></tr></thead>
+          <tbody>
+            <tr><td>Extraction (once per grant, offline)</td><td>Reads the notice and proposes structured requirements, each with a verbatim quote.</td><td>Checks every quote, page and number; drops what fails.</td></tr>
+            <tr><td>Stage plan (once per grant, offline)</td><td>Proposes 2 to 3 conversation stages.</td><td>Validates it; forces everything about who may apply into the first stage; falls back to three default stages.</td></tr>
+            <tr><td>Find: profile</td><td>Reads the description into a small profile.</td><td>Every value needs a verbatim quote.</td></tr>
+            <tr><td>Find: explanation</td><td>Writes a short note on what the search looked for.</td><td>Checked text, or a template.</td></tr>
+            <tr><td>Find: reply</td><td>Writes the message that introduces the list.</td><td>Checked text, or a template.</td></tr>
+            <tr><td>Find: project description</td><td>Joins what was said into one description to pre-fill Assess.</td><td>Every number must already be in the applicant's words.</td></tr>
+            <tr><td>Assess: facts</td><td>Reads the project facts the applicant stated.</td><td>Each fact needs a verbatim quote.</td></tr>
+            <tr><td>Assess: answers</td><td>Reads answers to the detail questions.</td><td>Quote verified; only moves a requirement that is still unknown.</td></tr>
+            <tr><td>Assess: interpretation</td><td>Judges free-text conditions against stated facts.</td><td>Must name a fact it relied on; always provisional.</td></tr>
+            <tr><td>Assess: detail questions</td><td>Chooses the kind of question that fits a requirement and words it.</td><td>Checks wording and numbers; falls back to a yes/no template.</td></tr>
+            <tr><td>Assess: reply and example reply</td><td>Writes the reply that opens each turn, and a made-up example answer.</td><td>Checked text, or a template.</td></tr>
+          </tbody>
+        </table>
+      </details>
+
+      <h2 id="stored">What is saved on disk</h2>
+      <p>The grant documents are not fetched on every request. A separate "prepare" job downloads and reads them once and saves the result as plain files, one folder per opportunity, named by its UUID (see <button class="term" data-term="uuid">UUID</button>). The web server only <em>reads</em> these files; it never downloads or parses documents itself.</p>
+      <pre class="code" data-lang="text" data-illustrative>data/opportunities/&lt;uuid&gt;/
+  manifest.json         what was retrieved and when, the package's coverage, and sources that may exist but were not acquired
+  opportunity.json      the opportunity's own details from the API, with a fingerprint of the response
+  requirements.json     the requirements the model proposed and code verified, each with sources
+  stages.json           the planned conversation stages
+  documents/&lt;id&gt;/
+    original.&lt;ext&gt;      the file as downloaded (for example original.pdf)
+    normalized.json     its text, page by page</pre>
+      <p>Everything read back from these files is validated with Zod again, because a file on disk is also outside data. A damaged file is reported, not trusted. (<code>data/opportunities/</code> is a local cache and is not committed.)</p>
+
+      <h2 id="recap">Recap</h2>
+      <ul>
+        <li>The browser only talks to the GrantFlow server. The server holds the keys and calls the outside APIs.</li>
+        <li>A streamed request is validated <em>before</em> the stream starts; later failures arrive as a line in the stream.</li>
+        <li>The model proposes; code verifies and can always fall back to a template.</li>
+        <li>The result keeps evidence attached: quotes, sources and a "written by" label.</li>
+      </ul>
+      <p>Next: <a href="/learn/http-and-express.html">HTTP and Express</a> opens up step 2, <a href="/learn/calling-an-api.html">Calling an API</a> opens up step 5, <a href="/learn/streaming.html">Streaming progress</a> opens up steps 8 and 9, and <a href="/learn/llm-basics.html">Using a language model safely</a> opens up steps 3 and 7.</p>
+    </main>
+  </div>
+  <script src="/vendor/highlightjs/highlight.min.js"></script>
+  <script src="/learn/learn-util.js"></script>
+  <script src="/learn/learn-pages.js"></script>
+  <script src="/learn/glossary-data.js"></script>
+  <script src="/learn/learn-shapes.js"></script>
+  <script src="/learn/learn.js"></script>
+  <script src="/js/floating-menu.js"></script>
+</body>
+</html>

@@ -263,9 +263,10 @@ describe('link handling', () => {
 });
 
 describe('floating menu', () => {
-  it('opens every menu link in a new tab and offers the documentation', () => {
+  it('opens every menu link in a new tab and offers the documentation and the learner pages', () => {
     const js = readFileSync(join(process.cwd(), 'public/js/floating-menu.js'), 'utf-8');
     expect(js).toContain("href: '/docs'");
+    expect(js).toContain("href: '/learn/'");
     expect(js).toContain("a.target = '_blank'");
     expect(js).toContain("a.rel = 'noopener noreferrer'");
     // target/rel are set inside the loop over ITEMS, so no entry can skip them

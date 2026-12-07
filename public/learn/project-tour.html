@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+  <link rel="icon" href="/favicon.ico?v=2" sizes="any">
+  <title>Tour of the project · Learn how GrantFlow works</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/theme-afs.css">
+  <link rel="stylesheet" href="/css/floating-menu.css">
+  <link rel="stylesheet" href="/css/learn.css">
+</head>
+<body data-page="project-tour">
+  <a class="skip-link" href="#content">Skip to the lesson</a>
+  <header class="learn-header" id="learnHeader"></header>
+  <div class="learn-layout">
+    <nav class="learn-sidebar" id="learnSidebar" aria-label="Lessons"></nav>
+    <main class="learn-article" id="content" tabindex="-1">
+      <noscript><p class="callout callout--warn">These lessons use JavaScript for the pop-up boxes, the code highlighting and the menu. Without it you can still read the text, but the pop-ups will not open. <a href="/learn/">Start page</a>.</p></noscript>
+
+      <p class="lesson-meta" data-lesson-meta></p>
+      <h1>Tour of the project</h1>
+      <p class="lesson-lead">Before reading any one feature, it helps to know where things live and how the pieces start up. This lesson is a map: the folders, the tools (Yarn, TypeScript, ES modules), where settings and secrets come from, and how one Express app runs both on your laptop and on Vercel.</p>
+
+      <aside class="callout callout--goal">
+        <p class="callout-title">In this lesson</p>
+        <ul>
+          <li>What the folders hold, and where to look when you want to change something.</li>
+          <li>Two ways code runs here: the web server, and small command-line tools.</li>
+          <li>What <button class="term" data-term="yarn">Yarn</button>, <button class="term" data-term="typescript">TypeScript</button> and <button class="term" data-term="esm">ES modules</button> do for the project, and why imports end in <code>.js</code>.</li>
+          <li>How <button class="term" data-term="env-var">environment variables</button> and the <code>.env</code> file become one checked settings object.</li>
+          <li>What happens, line by line, from <code>yarn dev:web</code> to a running server.</li>
+        </ul>
+        <p>Prerequisite: <a href="/learn/">Start here</a>. No programming knowledge is needed beyond reading code slowly.</p>
+      </aside>
+
+      <h2 id="what">What the app is, in one paragraph</h2>
+      <p>GrantFlow has <strong>one server program</strong> (written with <button class="term" data-term="express">Express</button>) and <strong>one set of plain web pages</strong>. The pages are ordinary HTML, CSS and JavaScript files that the server hands to the browser; there is no front-end framework. When a person presses Send, the page calls the server's own <button class="term" data-term="api">API</button> (the routes under <code>/api/nofo</code>), and the server in turn calls two outside APIs: Simpler.Grants.gov (the funding list) and Anthropic (the <button class="term" data-term="llm">language model</button>). There is no database: what the app needs to remember is saved as JSON files in a folder.</p>
+
+      <h2 id="folders">The folder map</h2>
+      <pre class="code" data-lang="text" data-illustrative>grantflow/
+├── package.json          what the project is called, which packages it needs, and the commands (yarn dev:web ...)
+├── yarn.lock             the exact version of every package that was installed (never edit by hand)
+├── tsconfig.json         the TypeScript compiler's settings
+├── .env                  YOUR secrets and settings. Git-ignored: never committed. (.env.example is the template)
+├── api/index.js          the doorway Vercel uses to run the Express app as one function
+├── vercel.json           Vercel's build and routing settings
+├── README.md  CLAUDE.md  how to run it, and the rules for working on the code
+├── docs/                 longer documents (where AI is used, the plan and change log)
+├── data/
+│   ├── opportunities/    downloaded grant packages: a cache, git-ignored
+│   └── fixtures/         small saved API answers that tests use; safe to commit
+├── public/               everything the browser downloads, as plain files
+│   ├── index.html  chat.html     the home page and the app page
+│   ├── js/  css/                 the page code and styles (no framework)
+│   └── learn/                    these lessons
+├── scripts/              helper scripts (copying the code highlighter)
+└── src/                  ALL the server-side TypeScript
+    ├── web-index.ts      the start of the server program
+    ├── web/              Express: routes, middleware, front-end tests
+    ├── config/           reading settings and the logger
+    ├── clients/          the Anthropic client
+    ├── types/            shared types, including the error class
+    └── nofo/             the real work (below)
+        ├── simpler/      the Simpler.Grants.gov client and search
+        ├── discovery/    Find grants: profile, filters, ranking, replies
+        ├── prepare/      the "Prepare" job that runs the tools below
+        ├── acquire/ ingest/   downloading and parsing the notice documents
+        ├── extraction/   turning a notice into structured requirements
+        └── assessment/   Assess: facts, checks, questions, stages</pre>
+      <p>Test files sit next to the code they test (<code>llm.ts</code> and <code>llm.test.ts</code>), so you can always find the tests for a file.</p>
+
+      <h3>Where do I look when ...?</h3>
+      <table class="plain">
+        <thead><tr><th>I want to change or understand ...</th><th>Start in</th></tr></thead>
+        <tbody>
+          <tr><td>a URL the page calls, or an error message from the server</td><td><code>src/web/routes/nofo.ts</code>, <code>src/web/middleware/error-handler.ts</code></td></tr>
+          <tr><td>how a funding search is built or ranked</td><td><code>src/nofo/discovery/filters.ts</code>, <code>rank.ts</code></td></tr>
+          <tr><td>what the model is asked, and how its answer is checked</td><td><code>src/nofo/discovery/profile.ts</code>, <code>src/nofo/reply-check.ts</code>, <code>src/nofo/llm.ts</code></td></tr>
+          <tr><td>how the outside funding API is called</td><td><code>src/nofo/simpler/client.ts</code></td></tr>
+          <tr><td>something on a page (a button, a panel, a pop-up)</td><td><code>public/js/*.js</code>, <code>public/css/*.css</code></td></tr>
+          <tr><td>a setting or a key</td><td><code>.env</code>, <code>src/config/config.ts</code></td></tr>
+        </tbody>
+      </table>
+
+      <h2 id="two-ways">Two ways code runs here</h2>
+      <p>The same TypeScript runs in two ways. The <strong>web server</strong> answers requests from the browser. <strong>Command-line tools</strong> (CLIs) do slow, one-off jobs from a terminal, such as downloading a notice's documents or extracting requirements. Both are started through the <code>scripts</code> section of <code>package.json</code>, so you never type a long command by hand.</p>
+      <pre class="code" data-lang="json" data-source="package.json:7-20">"scripts": {
+  "build": "tsc", @1
+  "start:web": "node dist/web-index.js", @2
+  "dev:web": "tsx watch src/web-index.ts", @3
+  "test": "vitest",
+  "test:run": "vitest run",
+  "format": "prettier --write src/",
+  "nofo:ingest": "tsx src/nofo/ingest/cli.ts", @4
+  "nofo:extract": "tsx src/nofo/extraction/cli.ts",
+  "nofo:eval": "tsx src/nofo/eval/run-eval.ts",
+  "nofo:assess": "tsx src/nofo/assessment/cli.ts",
+  "nofo:find": "tsx src/nofo/discovery/cli.ts",
+  "nofo:stages": "tsx src/nofo/assessment/stages-cli.ts",
+  "nofo:stats": "tsx src/nofo/stats-cli.ts",</pre>
+      <ol class="code-notes">
+        <li><strong><code>yarn build</code> runs <code>tsc</code>,</strong> the TypeScript compiler. It reads every file in <code>src/</code> and writes plain JavaScript into <code>dist/</code>. Nothing runs yet: this is only translation, and it also reports type mistakes.</li>
+        <li><strong><code>yarn start:web</code> runs the compiled result</strong> with Node. This is what a real deployment does: build first, then start.</li>
+        <li><strong><code>yarn dev:web</code> skips the build.</strong> <code>tsx</code> runs TypeScript directly, and <code>watch</code> restarts the server whenever you save a file. It is the fast loop for development.</li>
+        <li><strong>The <code>nofo:*</code> commands are the CLIs.</strong> <code>yarn nofo:ingest &lt;uuid&gt;</code> downloads and parses an opportunity's documents. Others extract requirements, run an assessment, or run Find grants from the terminal. The web page's "Prepare" button runs two of them for you (<a href="/learn/prepare-jobs.html">Preparing an opportunity</a>).</li>
+      </ol>
+      <aside class="callout callout--why">
+        <p class="callout-title">Why it matters</p>
+        <p>One set of code and two doors into it. A CLI is the easiest way to try a piece of the program on its own, with no browser and no server, and the web server reuses exactly the same functions. When you want to understand a feature, find its CLI first: <code>yarn nofo:find "We plan a bridge repair"</code> runs the whole Find grants pipeline and prints the result.</p>
+      </aside>
+
+      <h2 id="yarn">Packages and Yarn</h2>
+      <p>The project does not write everything itself: it uses packages other people maintain. <button class="term" data-term="yarn">Yarn</button> downloads them into <code>node_modules/</code> and remembers the exact version of each in <code>yarn.lock</code>, so every developer and every deployment gets the same code. The list the project asks for is in <code>package.json</code>.</p>
+      <pre class="code" data-lang="json" data-source="package.json:31-43">"dependencies": {
+  "@anthropic-ai/sdk": "^0.133.0", @1
+  "cheerio": "^1.2.0",
+  "cors": "^2.8.5",
+  "dotenv": "^16.4.0",
+  "express": "^4.18.0",
+  "express-rate-limit": "^8.7.1",
+  "mammoth": "^1.13.0",
+  "marked": "18.1.3",
+  "pdfjs-dist": "^6.5.438",
+  "unzipper": "0.12.5", @2
+  "zod": "4.6.7" @3
+},</pre>
+      <ol class="code-notes">
+        <li><strong><code>^</code> means "this version or a newer compatible one".</strong> <code>^0.133.0</code> lets Yarn pick a later 0.133 or newer release when you install fresh. The lockfile is what actually fixes the version.</li>
+        <li><strong>No <code>^</code> means an exact pin.</strong> <code>unzipper</code> reads Word files, so its version is held still on purpose.</li>
+        <li><strong><code>zod</code> is pinned too.</strong> Zod checks the shape of all outside data (see <a href="/learn/http-and-express.html#validation">HTTP and Express</a>), so a surprise change in how it behaves would be a surprise in how the whole app validates input.</li>
+      </ol>
+      <p><code>dependencies</code> are needed to <em>run</em> the app. A separate <code>devDependencies</code> list holds tools used only while developing or testing (the TypeScript compiler, Vitest, the code highlighter for these pages). <code>yarn.lock</code> is the only lockfile; the project does not use <code>npm</code> or a second lockfile.</p>
+      <aside class="callout callout--warn">
+        <p class="callout-title">Common mistake</p>
+        <p>Do not edit <code>yarn.lock</code> by hand, and do not run <code>npm install</code> in this project. Use <code>yarn add</code>, <code>yarn install</code> and <code>yarn remove</code>. Mixing package managers leaves two lockfiles that disagree.</p>
+      </aside>
+
+      <h2 id="typescript">TypeScript and ES modules</h2>
+      <p><button class="term" data-term="typescript">TypeScript</button> is JavaScript with types: you say what shape a value has (<code>string</code>, <code>number</code>, a list of objects), and the compiler complains if code uses it wrongly. The types are erased when the program is built, so they cost nothing at run time. They are a safety net for the person writing the code, not a check on data coming from outside (that is what Zod is for).</p>
+      <pre class="code" data-lang="json" data-source="tsconfig.json:3-9">"target": "ES2022",
+"module": "Node16", @1
+"moduleResolution": "Node16",
+"lib": ["ES2022"],
+"outDir": "./dist", @2
+"rootDir": "./src",
+"strict": true, @3</pre>
+      <ol class="code-notes">
+        <li><strong>How imports work.</strong> <code>Node16</code> follows Node's own rules for modules, which is why imports must spell out the <code>.js</code> ending (next section).</li>
+        <li><strong>Source in, JavaScript out.</strong> Everything under <code>src/</code> compiles into <code>dist/</code>. That is the folder <code>yarn start:web</code> and Vercel run.</li>
+        <li><strong><code>strict</code> turns on the careful checks.</strong> For example, a value that might be <code>undefined</code> cannot be used as if it were always there. Most of the bugs it prevents are the "cannot read property of undefined" kind.</li>
+      </ol>
+
+      <h3>Why do imports end in <code>.js</code> when the files are <code>.ts</code>?</h3>
+      <p>The project uses <button class="term" data-term="esm">ES modules</button>: files share code with <code>import</code> and <code>export</code>. Node resolves an import by the file name in the <em>compiled</em> output, and the compiled file is <code>.js</code>. TypeScript does not rewrite the text of an import, so you write the final name yourself. Open any file and you will see it:</p>
+      <pre class="code" data-lang="ts" data-source="src/web/api-server.ts:1-13">import express, { Application } from 'express'; // @1
+import cors from 'cors';
+import { join, dirname } from 'path';
+import { fileURLToPath } from 'url';
+import { logger } from '../config/config.js'; // @2
+import { errorHandler } from './middleware/error-handler.js';
+
+// Import routes
+import { createNofoRouter } from './routes/nofo.js';
+import { createDocsRouter } from './routes/docs.js';
+
+const __filename = fileURLToPath(import.meta.url); // @3
+const __dirname = dirname(__filename);</pre>
+      <ol class="code-notes">
+        <li><strong>A package import has no path.</strong> <code>express</code> and <code>cors</code> come from <code>node_modules</code>, so they are written by name only.</li>
+        <li><strong>Your own file ends in <code>.js</code>.</strong> The real file is <code>src/config/config.ts</code>. Writing <code>.js</code> looks wrong at first, but it is exactly what Node will find after the build. The same rule applies to <code>./middleware/error-handler.js</code> on the next line.</li>
+        <li><strong>Modules have no <code>__dirname</code>.</strong> That variable only exists in the older module system, so these two lines rebuild the folder of the current file from <code>import.meta.url</code>. The next lesson uses it to find the <code>public/</code> folder.</li>
+      </ol>
+
+      <h2 id="config">Settings and secrets</h2>
+      <p>Anything that differs between your laptop and a server, or that must not be public, is read from <button class="term" data-term="env-var">environment variables</button> (the keys, the port, the timeouts). For local work you put them in a file called <code>.env</code>, which is listed in <code>.gitignore</code> so it can never be committed. The template is <code>.env.example</code>.</p>
+      <p>All settings are read in one place, <code>src/config/config.ts</code>, and everything else asks that file for them.</p>
+      <pre class="code" data-lang="ts" data-source="src/config/config.ts:1-52">import { config as dotenvConfig } from 'dotenv';
+import type { Config } from '../types/index.js';
+
+// Load environment variables
+dotenvConfig(); // @1
+
+/** Positive integer env var, falling back to the default on missing/invalid values. */
+function intEnv(name: string, fallback: number): number { // @2
+  const parsed = parseInt(process.env[name] ?? '', 10);
+  return Number.isFinite(parsed) &amp;&amp; parsed &gt; 0 ? parsed : fallback;
+}
+// ...
+// Singleton config instance
+let configInstance: Config | null = null; // @3
+
+export function getConfig(): Config { // @4
+  if (!configInstance) {
+    configInstance = loadConfig();
+  }
+  return configInstance;
+}</pre>
+      <ol class="code-notes">
+        <li><strong><code>dotenvConfig()</code> loads <code>.env</code>.</strong> It copies each line of the file into <code>process.env</code>, which is where Node keeps environment variables. It runs once, as soon as this module is first imported.</li>
+        <li><strong>Numbers from the environment are text.</strong> <code>process.env.X</code> is always a string or <code>undefined</code>. This helper turns it into a positive whole number and falls back to a default when the value is missing or silly, so a typo in <code>.env</code> cannot make a timeout "NaN".</li>
+        <li><strong>A <button class="term" data-term="singleton">singleton</button>.</strong> One variable holds the settings object once it has been built.</li>
+        <li><strong>Build on first use, then reuse.</strong> <code>getConfig()</code> builds the object the first time it is called and returns the same one afterwards.</li>
+      </ol>
+      <p>Look at what <code>loadConfig()</code> does with the keys:</p>
+      <pre class="code" data-lang="ts" data-source="src/config/config.ts:13-23">export function loadConfig(): Config {
+  return {
+    // Not required at startup, so the app still starts without it: the routes and CLIs that call the // @1
+    // language model check this lazily.
+    anthropic: {
+      apiKey: process.env.ANTHROPIC_API_KEY, // @2
+      baseUrl: process.env.ANTHROPIC_BASE_URL, // undefined =&gt; SDK default (api.anthropic.com)
+      model: process.env.ANTHROPIC_MODEL || 'claude-sonnet-5', // @3
+      extractionModel: process.env.ANTHROPIC_EXTRACTION_MODEL || undefined,
+      maxTokens: parseInt(process.env.ANTHROPIC_MAX_TOKENS || '1024', 10),
+    },</pre>
+      <ol class="code-notes">
+        <li><strong>A missing key is not an error here.</strong> The comment says why: the server must still start without it, so the pages load and the person gets a clear "this needs a key" message only when they try something that needs one. Each route checks for the key at the moment it needs it.</li>
+        <li><strong>The key is read from the environment and goes nowhere else.</strong> It is never put in a URL, a log line or a message to the browser. Later lessons show the places that could leak it and how each is guarded.</li>
+        <li><strong>A default after <code>||</code>.</strong> If <code>ANTHROPIC_MODEL</code> is not set, the app uses <code>claude-sonnet-5</code>. Changing the model for every step is one line in <code>.env</code>.</li>
+      </ol>
+      <aside class="callout callout--warn">
+        <p class="callout-title">Common mistake</p>
+        <p>Never paste a key into code, a test, a page, a screenshot, a message, or the README. If one is ever shown by accident, treat it as leaked: revoke it at the provider and create a new one. In this project the key lives only in your local <code>.env</code>.</p>
+      </aside>
+
+      <h2 id="start">What happens when you run <code>yarn dev:web</code></h2>
+      <p>The whole start-up is a short chain. First the entry file reads the port and starts the server:</p>
+      <pre class="code" data-lang="ts" data-source="src/web-index.ts:9-28">async function main() {
+  try {
+    const port = parseInt(process.env.WEB_PORT || '3000', 10); // @1
+    startServer(port); // @2
+  } catch (error) {
+    logger.error('Fatal error starting web server:', error);
+    process.exit(1);
+  }
+}
+
+// Handle uncaught errors
+process.on('uncaughtException', (error) =&gt; { // @3
+  logger.error('Uncaught exception:', error);
+  process.exit(1);
+});
+
+process.on('unhandledRejection', (reason, promise) =&gt; { // @4
+  logger.error('Unhandled rejection at:', promise, 'reason:', reason);
+  process.exit(1);
+});</pre>
+      <ol class="code-notes">
+        <li><strong>The port comes from <code>WEB_PORT</code>,</strong> or 3000. <code>parseInt(..., 10)</code> turns the text into a number.</li>
+        <li><strong><code>startServer</code> does the real work</strong> (below). A failure while starting is logged and the process exits with a failure code, so a deployment tool notices.</li>
+        <li><strong>Crashing on purpose.</strong> An <code>uncaughtException</code> is an error nothing handled. The program's state can no longer be trusted, so the safest move is to log it and stop, and let whatever manages the server start a clean one.</li>
+        <li><strong>The same idea for forgotten promises.</strong> An <code>unhandledRejection</code> is an <code>async</code> failure nobody caught. Treating it as fatal makes such bugs impossible to miss.</li>
+      </ol>
+      <p>Then <code>createApp()</code> builds the Express application. The next lesson walks through it; for now notice the shape. One function builds the app and returns it, and a second one listens on a port:</p>
+      <pre class="code" data-lang="ts" data-source="src/web/api-server.ts:18-75">export function createApp(): Application {
+  const app = express(); // @1
+// ...
+  app.use('/docs', createDocsRouter()); // @2
+
+  // Find grants and Assess: reads locally ingested packages and calls the language model; has its own rate limits.
+  app.use('/api/nofo', createNofoRouter()); // @3
+// ...
+  return app; // @4
+}
+
+/**
+ * Start the Express server
+ */
+export function startServer(port: number = 3000): void { // @5
+  const app = createApp();
+
+  app.listen(port, () =&gt; {
+    logger.info(`GrantFlow running on http://localhost:${port}`);
+    logger.info(`API endpoints: http://localhost:${port}/api/nofo/*`);
+    logger.info(`Web interface: http://localhost:${port}/`);
+  });
+}</pre>
+      <ol class="code-notes">
+        <li><strong>The app is created here,</strong> without listening on any port yet.</li>
+        <li><strong>The documents page</strong> (the project's markdown files) is one router mounted at <code>/docs</code>.</li>
+        <li><strong>All the app's data routes</strong> are one router mounted at <code>/api/nofo</code>.</li>
+        <li><strong>Return the app, do not start it.</strong> That one decision is what makes the next two things possible.</li>
+        <li><strong>Only <code>startServer</code> listens.</strong> It builds the app and opens the port.</li>
+      </ol>
+
+      <h2 id="vercel">The same app, run by Vercel</h2>
+      <p>Vercel does not keep a server running. It starts a small function for each request. Because <code>createApp()</code> only <em>builds</em> the app, Vercel's entry file can build it and hand it over, with no port at all:</p>
+      <pre class="code" data-lang="js" data-source="api/index.js:5-7">import { createApp } from '../dist/web/api-server.js'; // @1
+
+export default createApp(); // @2</pre>
+      <ol class="code-notes">
+        <li><strong>It imports the compiled app</strong> from <code>dist/</code>: that is why Vercel runs <code>yarn build</code> first (see <code>vercel.json</code>).</li>
+        <li><strong>It exports the app and never calls <code>listen()</code>.</strong> An Express app is itself a function that takes a request, so the platform can call it directly. <code>vercel.json</code> sends <code>/api/*</code> and <code>/docs</code> here, and serves everything else straight from <code>public/</code> as static files.</li>
+      </ol>
+      <details class="deep-dive">
+        <summary>Deep dive: what a serverless function changes</summary>
+        <p>Anything kept in memory (like the small caches in this app) lives only as long as that function instance does, and different requests may reach different instances. That is fine for caches, which are only a speed-up, but it is why nothing important is stored in memory: the app is built to be stateless, and the page sends back what the server needs for the next turn. Files in <code>data/</code> work on a laptop; a real deployment would need somewhere durable for them, which is one reason this project is described as a demo and not a production platform.</p>
+      </details>
+
+      <h2 id="public">The browser's half: <code>public/</code></h2>
+      <p>Express serves the <code>public/</code> folder as it is (<code>express.static</code>). The two main pages are <code>index.html</code> (home) and <code>chat.html</code> (the app, with its Find grants and Assess tabs), and each page loads small scripts from <code>public/js/</code> in the order it needs. There is no build step and no framework: a script is a file, and the browser runs it. These lessons are plain files in the same folder (<code>public/learn/</code>), and the code highlighter is a copy of one third-party file kept in <code>public/vendor/</code>.</p>
+
+      <h2 id="data">Where data lives</h2>
+      <table class="plain">
+        <thead><tr><th>Place</th><th>What</th><th>Committed?</th></tr></thead>
+        <tbody>
+          <tr><td><code>data/opportunities/&lt;uuid&gt;/</code></td><td>One folder per prepared grant: the manifest, downloaded documents, parsed text, requirements. The folder name is the opportunity's <button class="term" data-term="uuid">UUID</button>.</td><td>No (a git-ignored cache)</td></tr>
+          <tr><td><code>data/fixtures/</code></td><td>Small saved API answers used by tests.</td><td>Yes</td></tr>
+          <tr><td>Memory (caches)</td><td>Recent search answers, recent opportunity lists, in-progress jobs.</td><td>Not saved; lost on restart</td></tr>
+          <tr><td><code>.env</code></td><td>Your keys and settings.</td><td>Never</td></tr>
+        </tbody>
+      </table>
+
+      <aside class="callout callout--try">
+        <p class="callout-title">Try it</p>
+        <p>Run each of these and notice what changes. You do not need any API key for the first two.</p>
+        <pre class="code" data-lang="bash" data-illustrative>yarn build                 # creates dist/ : the TypeScript, compiled
+yarn test:run              # runs every test once, with no network
+yarn dev:web               # starts the server; open http://localhost:3000</pre>
+        <p>Then open <code>src/web-index.ts</code>, change the port line to <code>'3001'</code>, save, and watch the dev server restart by itself. (Undo it afterwards.)</p>
+      </aside>
+
+      <details class="check">
+        <summary>Check your understanding: why does <code>createApp()</code> return the app instead of starting it?</summary>
+        <p><em>Answer: returning the app lets different things decide how to run it. <code>startServer</code> listens on a port for your laptop, Vercel's <code>api/index.js</code> exports it as a function, and tests can call it and send requests to it without opening a fixed port. If the function started listening itself, none of those would be possible.</em></p>
+      </details>
+      <details class="check">
+        <summary>Check your understanding: what is the difference between <code>yarn dev:web</code> and <code>yarn start:web</code>?</summary>
+        <p><em>Answer: <code>dev:web</code> runs the TypeScript directly with <code>tsx</code> and restarts on every save, for development. <code>start:web</code> runs the already compiled JavaScript in <code>dist/</code>, so you must run <code>yarn build</code> first. It is the one a deployment uses.</em></p>
+      </details>
+
+      <h2 id="recap">Recap</h2>
+      <table class="plain">
+        <thead><tr><th>Idea</th><th>In this project</th></tr></thead>
+        <tbody>
+          <tr><td>One server, plain pages</td><td>Express in <code>src/web</code>; HTML/JS/CSS in <code>public/</code>; no framework, no database.</td></tr>
+          <tr><td>Two ways to run code</td><td>The web server (<code>dev:web</code>, <code>start:web</code>) and the CLIs (<code>nofo:*</code>).</td></tr>
+          <tr><td>Packages</td><td>Yarn, <code>package.json</code>, <code>yarn.lock</code>; exact pins for the sensitive ones.</td></tr>
+          <tr><td>Language</td><td>Strict TypeScript, ES modules, imports end in <code>.js</code>.</td></tr>
+          <tr><td>Settings</td><td><code>.env</code> to <code>process.env</code> to one settings object from <code>getConfig()</code>.</td></tr>
+          <tr><td>Start-up</td><td><code>web-index.ts</code> to <code>startServer</code> to <code>createApp</code>; Vercel exports <code>createApp()</code> instead of listening.</td></tr>
+        </tbody>
+      </table>
+      <p>Where to look in the code: <code>package.json</code>, <code>tsconfig.json</code>, <code>src/web-index.ts</code>, <code>src/web/api-server.ts</code>, <code>src/config/config.ts</code>, <code>api/index.js</code>, <code>vercel.json</code>, <code>.env.example</code>.</p>
+    </main>
+  </div>
+  <script src="/vendor/highlightjs/highlight.min.js"></script>
+  <script src="/learn/learn-util.js"></script>
+  <script src="/learn/learn-pages.js"></script>
+  <script src="/learn/glossary-data.js"></script>
+  <script src="/learn/learn-shapes.js"></script>
+  <script src="/learn/learn.js"></script>
+  <script src="/js/floating-menu.js"></script>
+</body>
+</html>

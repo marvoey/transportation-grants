@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+  <link rel="icon" href="/favicon.ico?v=2" sizes="any">
+  <title>HTTP and Express · Learn how GrantFlow works</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/theme-afs.css">
+  <link rel="stylesheet" href="/css/floating-menu.css">
+  <link rel="stylesheet" href="/css/learn.css">
+</head>
+<body data-page="http-and-express">
+  <a class="skip-link" href="#content">Skip to the lesson</a>
+  <header class="learn-header" id="learnHeader"></header>
+  <div class="learn-layout">
+    <nav class="learn-sidebar" id="learnSidebar" aria-label="Lessons"></nav>
+    <main class="learn-article" id="content" tabindex="-1">
+      <noscript><p class="callout callout--warn">These lessons use JavaScript for the pop-up boxes, the code highlighting and the menu. Without it you can still read the text, but the pop-ups will not open. <a href="/learn/">Start page</a>.</p></noscript>
+
+      <p class="lesson-meta" data-lesson-meta></p>
+      <h1>HTTP and Express</h1>
+      <p class="lesson-lead">Every request the page makes arrives at an Express server. This lesson follows a request through the server's layers: the middleware that runs first, the router that picks the right function, the checks on what was sent, the limits on how often it can be sent, and the single envelope every answer is wrapped in, including the errors.</p>
+
+      <aside class="callout callout--goal">
+        <p class="callout-title">In this lesson</p>
+        <ul>
+          <li>What <button class="term" data-term="middleware">middleware</button> is, and why the <em>order</em> of <code>app.use</code> lines matters.</li>
+          <li>The routes the app offers, and what one route looks like inside.</li>
+          <li>How <button class="term" data-term="validation">validation</button> with <button class="term" data-term="zod">Zod</button> turns "whatever arrived" into data the code can trust.</li>
+          <li>The <button class="term" data-term="envelope">envelope</button>, the error class, and how an error becomes a <button class="term" data-term="status-code">status code</button> and a safe message.</li>
+          <li><button class="term" data-term="rate-limit">Rate limits</button> and <button class="term" data-term="cors">CORS</button>: why and how they are set.</li>
+        </ul>
+        <p>Prerequisites: <a href="/learn/project-tour.html">Tour of the project</a> and <a href="/learn/data-flow.html">The journey of a request</a>.</p>
+      </aside>
+
+      <h2 id="http">A request, in plain words</h2>
+      <p><button class="term" data-term="http">HTTP</button> is a conversation of one question and one answer. The question has a <strong>method</strong> (<code>GET</code> to read, <code>POST</code> to send something), a <strong>path</strong>, <strong>headers</strong> and sometimes a <strong>body</strong>. The answer has a <strong>status code</strong>, headers and a body. Express's job is to take each question, run it through a series of functions, and send exactly one answer.</p>
+      <pre class="code" data-lang="http" data-illustrative>POST /api/nofo/prepare HTTP/1.1
+Content-Type: application/json
+
+{"opportunityId":"41eb2492-6242-49f8-89ae-17d15c068be4"}
+
+HTTP/1.1 200 OK
+Content-Type: application/json; charset=utf-8
+Cache-Control: no-store
+
+{"success":true,"data":{"status":"ingesting", ...}}</pre>
+
+      <h2 id="build">How the app is put together</h2>
+      <p>Everything starts in <code>createApp()</code>. Read it top to bottom: that is also the order every request travels.</p>
+      <pre class="code" data-lang="ts" data-source="src/web/api-server.ts:18-62">export function createApp(): Application {
+  const app = express();
+
+  // On Vercel the app sits behind its proxy: trust the first hop so the rate limiters see the caller's address.
+  if (process.env.VERCEL) app.set('trust proxy', 1); // @1
+
+  // Middleware
+  app.use(cors({ // @2
+    origin: process.env.CORS_ORIGINS?.split(',') || '*',
+    credentials: true,
+  }));
+  app.use(express.json()); // @3
+  app.use(express.urlencoded({ extended: true }));
+
+  // Logging middleware
+  app.use((req, res, next) =&gt; { // @4
+    logger.info(`${req.method} ${req.path}`);
+    next();
+  });
+
+  // Serve static files from public directory
+  const publicPath = join(__dirname, '../../public');
+  app.use(express.static(publicPath)); // @5
+  logger.info(`Serving static files from ${publicPath}`);
+
+  // Project documentation (README.md, CLAUDE.md and the markdown files in docs/), read-only.
+  app.use('/docs', createDocsRouter()); // @6
+
+  // Find grants and Assess: reads locally ingested packages and calls the language model; has its own rate limits.
+  app.use('/api/nofo', createNofoRouter()); // @7
+
+  // Error handling middleware (must be last)
+  app.use(errorHandler); // @8
+
+  // 404 handler for undefined routes
+  app.use((req, res) =&gt; { // @9
+    res.status(404).json({
+      success: false,
+      error: `Route ${req.method} ${req.path} not found`,
+      code: 'NOT_FOUND',
+    });
+  });
+
+  return app;
+}</pre>
+      <ol class="code-notes">
+        <li><strong>Behind a proxy, the caller's address is hidden.</strong> On Vercel every request arrives through Vercel's own servers. <code>trust proxy</code> tells Express to read the real visitor address from the header the proxy adds, so the rate limiters count <em>people</em>, not the proxy. It is only switched on there.</li>
+        <li><strong>CORS first.</strong> It adds the headers that say which other websites may read the answers (see below).</li>
+        <li><strong><code>express.json()</code> reads the body.</strong> Without it, <code>req.body</code> is empty. It turns a JSON body into a JavaScript object. A body that is not valid JSON never reaches your route: the reader fails and the error handler (below) answers 400.</li>
+        <li><strong>Your own middleware.</strong> A function with three arguments. It logs the method and the path (never the body, which may hold what a person typed), then calls <code>next()</code> to pass the request on. If it forgot to call <code>next()</code>, the request would hang forever.</li>
+        <li><strong>Static files.</strong> If the path matches a file in <code>public/</code> (the pages, scripts and styles), Express sends the file and stops here. Nothing below runs.</li>
+        <li><strong>A router for <code>/docs</code>.</strong> A router is a small group of routes mounted under a path.</li>
+        <li><strong>The router for the app's API.</strong> Every route in <code>src/web/routes/nofo.ts</code> is reached under <code>/api/nofo</code>.</li>
+        <li><strong>The error handler.</strong> Express recognises it because it has <em>four</em> arguments. It runs only when something calls <code>next(error)</code> or a route throws.</li>
+        <li><strong>The catch-all.</strong> If no earlier step answered, the request falls through every line to here. It returns the same envelope shape with the code <code>NOT_FOUND</code>.</li>
+      </ol>
+      <aside class="callout callout--why">
+        <p class="callout-title">Why order matters</p>
+        <p>Express tries the lines in order and the first one that answers wins. JSON parsing must come before the routes that read the body. Static files come before the routes so the pages need no code. The 404 line must be last, or it would answer requests the routes could have handled. When something behaves strangely, ask "which line got there first?"</p>
+      </aside>
+
+      <h2 id="routes">The routes</h2>
+      <p>The router in <code>nofo.ts</code> is created by a function, <code>createNofoRouter(deps)</code>. The <code>deps</code> argument lets a test hand in fake versions of the search, the model and the file store (that is <button class="term" data-term="dependency-injection">dependency injection</button>), and the real ones are used when nothing is passed.</p>
+      <table class="plain">
+        <thead><tr><th>Method and path</th><th>What it does</th><th>Limiter</th><th>Answer</th></tr></thead>
+        <tbody>
+          <tr><td><code>POST /discover</code></td><td>Find grants: description in, a short list out.</td><td>discover</td><td>Envelope, or an NDJSON stream with <code>?stream=1</code></td></tr>
+          <tr><td><code>POST /project-description</code></td><td>Joins what was said into one description for Assess.</td><td>discover</td><td>Envelope</td></tr>
+          <tr><td><code>POST /prepare</code> and <code>GET /prepare/:id</code></td><td>Start preparing an opportunity, and ask how it is going.</td><td>prepare / read</td><td>Envelope</td></tr>
+          <tr><td><code>POST /assess</code></td><td>One Assess turn.</td><td>assess</td><td>Envelope, or an NDJSON stream with <code>?stream=1</code></td></tr>
+          <tr><td><code>GET /opportunities</code></td><td>Which grants are prepared on this server.</td><td>read</td><td>Envelope</td></tr>
+          <tr><td><code>GET /opportunities/:id/documents/:docId/pages/:page</code> and <code>.../sections/:section</code></td><td>The source text a citation points to.</td><td>read</td><td>Envelope</td></tr>
+          <tr><td><code>GET /opportunities/:id/documents/:docId/original</code></td><td>The original PDF.</td><td>read</td><td>The PDF itself</td></tr>
+          <tr><td><code>GET /stats</code></td><td>The numbers on the home page.</td><td>read</td><td>Envelope</td></tr>
+        </tbody>
+      </table>
+      <p>Parts of a path that start with a colon (<code>:id</code>) are <em>parameters</em>: Express puts whatever is there into <code>req.params</code>. They come from outside, so they are checked before use.</p>
+
+      <h2 id="route">Inside one route</h2>
+      <p>The "prepare" route is short and shows every habit in one place:</p>
+      <pre class="code" data-lang="ts" data-source="src/web/routes/nofo.ts:327-347">router.post( // @1
+  '/prepare',
+  prepareLimiter, // @2
+  asyncHandler(async (req: Request, res: Response) =&gt; { // @3
+    const input = PrepareInputSchema.safeParse(req.body); // @4
+    if (!input.success) throw new GrantServerError('VALIDATION_ERROR', 'The request is not valid.', false);
+    const id = parseOpportunityId(input.data.opportunityId); // @5
+
+    // Something already prepared needs no keys and no work.
+    const current = await prepare.status(id).catch((e) =&gt; { throw translate(e); });
+    if (current.status !== 'ready') {
+      const configured = deps.isPrepareConfigured ?? (() =&gt; isSearchConfigured() &amp;&amp; Boolean(getConfig().anthropic.apiKey));
+      if (!configured()) { // @6
+        throw new GrantServerError('MISSING_CONFIG', 'Preparing an opportunity needs both SIMPLER_GRANTS_API_KEY and ANTHROPIC_API_KEY on the server.', false);
+      }
+    }
+    const state = await prepare.start(id).catch((e) =&gt; { throw translate(e); }); // @7
+    res.set('Cache-Control', NO_STORE); // @8
+    res.json(successResponse(state)); // @9
+  })
+);</pre>
+      <ol class="code-notes">
+        <li><strong>A method and a path.</strong> <code>router.post</code> means "only POST requests to this path". It is mounted under <code>/api/nofo</code>, so the full address is <code>/api/nofo/prepare</code>.</li>
+        <li><strong>The limiter runs first</strong>, before any work. A request over the limit is answered with 429 and never reaches the function. Middleware can be listed between the path and the final function.</li>
+        <li><strong><code>asyncHandler</code> wraps the function.</strong> Route functions here are <code>async</code>. Express 4 does not notice when an async function fails, so the wrapper catches the failure and hands it to the error handler (see the first lesson for its three lines).</li>
+        <li><strong>Check the body.</strong> <code>safeParse</code> never throws: it returns <code>{ success: true, data }</code> or <code>{ success: false, error }</code>. Here the body must be exactly <code>{ "opportunityId": "..." }</code>.</li>
+        <li><strong>Check the value itself.</strong> A string of the right type is not necessarily a valid ID. <code>parseOpportunityId</code> insists on the shape of a UUID.</li>
+        <li><strong>Check the server can do the job.</strong> Preparing needs two keys. If they are missing, the answer says so, plainly, with a code the page understands.</li>
+        <li><strong>Do the work</strong>, with <code>.catch((e) =&gt; { throw translate(e); })</code> so internal errors become safe ones (below).</li>
+        <li><strong>A header that stops caching.</strong> <code>no-store</code> tells the browser and any proxy not to keep this answer: job status changes from moment to moment.</li>
+        <li><strong>Answer in the envelope.</strong> <code>res.json</code> sets the content type and sends the text. <code>successResponse(state)</code> makes the shape below.</li>
+      </ol>
+
+      <h2 id="validation">Validation: never trust what arrives</h2>
+      <p>Anything that crosses into the server can be wrong, or hostile: a body, a path part, a query value. Before using it, the route describes what it expects with a <button class="term" data-term="zod">Zod</button> schema. If the value does not fit, the request stops with a 400. Here is the schema for a Find grants request:</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/discovery/schemas.ts:89-114">export const UserMessagesSchema = z
+  .array(z.object({ role: z.literal('user'), content: z.string().trim().min(1).max(4000) }).strict()) // @1
+  .min(1)
+  .max(MAX_USER_MESSAGES); // @2
+
+export const DiscoverInputSchema = z
+  .object({
+    messages: UserMessagesSchema,
+    /** Also search closed and archived opportunities (labeled historical). */
+    includeHistorical: z.boolean().optional(), // @3
+    /** "Search now": never ask, search with what is known. */
+    forceResults: z.boolean().optional(),
+    /**
+     * Guided questions the applicant has been shown and chose to skip; they are not asked again. The page sends none by
+     * default, so a question repeats until it is answered (or the applicant chooses "Search now").
+     */
+    asked: z.array(z.enum(GUIDED_QUESTION_IDS)).max(GUIDED_QUESTION_IDS.length).optional(), // @4
+    /** Also return the exact Simpler.Grants.gov requests and responses, for inspection. */
+    inspect: z.boolean().optional(),
+    /**
+     * The reply the app showed last turn, sent back by the page so a short follow-up ("yes") can be answered in context.
+     * Untrusted: it is only ever shown to the model as delimited context, never used as a source of numbers or facts.
+     */
+    previousReply: z.string().trim().min(1).max(2000).optional(), // @5
+  })
+  .strict(); // @6</pre>
+      <ol class="code-notes">
+        <li><strong>Each message is an object with exactly two keys.</strong> The role must be the word <code>"user"</code>, so a caller cannot send a pretend "assistant" message to steer the model. The text is trimmed, must not be empty, and is at most 4,000 characters.</li>
+        <li><strong>A list with limits.</strong> At least one message and at most six (<code>MAX_USER_MESSAGES</code>). Limits like these protect both the cost of a model call and the server's memory.</li>
+        <li><strong><code>.optional()</code> marks a field that may be left out.</strong> <code>includeHistorical</code> and <code>forceResults</code> are switches the page may add.</li>
+        <li><strong>An enum with a count limit.</strong> <code>asked</code> can hold only the four known question ids, and no more than four of them.</li>
+        <li><strong>Untrusted text, bounded.</strong> The previous reply is sent back by the page so the model can answer "yes" in context. It could have been edited by anyone, so it is limited to 2,000 characters and later shown to the model only as delimited data.</li>
+        <li><strong><code>.strict()</code> rejects unknown keys.</strong> A request with an extra field is refused instead of silently ignored. That catches typos and stops callers sneaking in fields the code never meant to read.</li>
+      </ol>
+      <p>Three more places show the same habit. An opportunity ID must look like a UUID (<code>UUID_PATTERN</code>). A document ID must match <code>DOCUMENT_ID_PATTERN</code> (lower-case letters, digits and hyphens, at most 80 characters), so it can never contain a <code>/</code> or <code>..</code> that could point somewhere else on disk. And page and section parts of a path are matched with small patterns (<code>PAGE_PATTERN</code>, <code>SECTION_PATTERN</code>) before they are used.</p>
+      <aside class="callout callout--warn">
+        <p class="callout-title">Common mistake</p>
+        <p>Validating only in the browser. A page's own checks are for the person's convenience; anyone can send a request without the page (with <code>curl</code>, for example). The server is the only place a check is guaranteed to run.</p>
+      </aside>
+
+      <h2 id="envelope">The envelope: one shape for every answer</h2>
+      <p>Whatever a route returns as JSON has one of two shapes. The page's code can always ask "was it a success?" first, and then read either <code>data</code> or <code>error</code>. Two small functions build them:</p>
+      <pre class="code" data-lang="ts" data-source="src/web/middleware/error-handler.ts:20-47">export function successResponse&lt;T&gt;(data: T, count?: number): ApiResponse&lt;T&gt; { // @1
+  const response: ApiResponse&lt;T&gt; = {
+    success: true, // @2
+    data,
+  };
+
+  if (count !== undefined) { // @3
+    response.count = count;
+  }
+
+  return response;
+}
+
+/**
+ * Create error response
+ */
+export function errorResponse( // @4
+  error: string,
+  code?: string,
+  retryable?: boolean
+): ApiResponse {
+  return { // @5
+    success: false,
+    error,
+    code,
+    retryable,
+  };
+}</pre>
+      <ol class="code-notes">
+        <li><strong>A success.</strong> The generic <code>&lt;T&gt;</code> means "whatever type of data the caller passes".</li>
+        <li><strong><code>success: true</code> and <code>data</code></strong> are always there.</li>
+        <li><strong><code>count</code> is optional</strong>, used by lists such as <code>/opportunities</code>.</li>
+        <li><strong>A failure.</strong> It takes a message that is safe to show, a short machine-readable code, and a flag.</li>
+        <li><strong>The three fields the page can use:</strong> what to say to the person (<code>error</code>), which kind of problem it was (<code>code</code>), and whether trying again might help (<code>retryable</code>).</li>
+      </ol>
+      <pre class="code" data-lang="json" data-schema="Envelope">{ "success": true, "data": { "status": "ingesting" } }</pre>
+      <pre class="code" data-lang="json" data-schema="Envelope">{ "success": false, "error": "The request is not valid.", "code": "VALIDATION_ERROR", "retryable": false }</pre>
+      <p>Open <button class="shape" data-hop="find-express">the Express step of a Find grants request</button> to see the envelope next to the other data in that request.</p>
+
+      <h2 id="errors">Errors: from a throw to a status code</h2>
+      <p>Code deep inside the app throws errors of many kinds. The server must turn each into <em>one</em> safe answer. Three pieces do it.</p>
+      <h3>1. One error class for answers</h3>
+      <pre class="code" data-lang="ts" data-source="src/types/index.ts:32-42">export class GrantServerError extends Error { // @1
+  constructor(
+    public code: string, // @2
+    message: string,
+    public retryable: boolean = false, // @3
+    public details?: any
+  ) {
+    super(message);
+    this.name = 'GrantServerError';
+  }
+}</pre>
+      <ol class="code-notes">
+        <li><strong>An error with extra information.</strong> It extends the built-in <code>Error</code>, so it can be thrown and caught like any other.</li>
+        <li><strong>A code</strong> such as <code>NOT_FOUND</code> or <code>RATE_LIMIT_EXCEEDED</code>. The server maps codes to status numbers; the page reads them to choose what to show.</li>
+        <li><strong>A retryable flag.</strong> <code>true</code> means "try again in a moment might work" (a timeout); <code>false</code> means "the same request will fail again" (invalid input).</li>
+      </ol>
+      <h3>2. <code>translate</code>: internal errors become safe ones</h3>
+      <p>Lower layers throw their own error types (a failed search, a corrupt file, a busy job). <code>translate</code> converts each into a <code>GrantServerError</code> with a message written for a person:</p>
+      <pre class="code" data-lang="ts" data-source="src/web/routes/nofo.ts:89-115">function translate(error: unknown): unknown {
+  if (error instanceof SourceNotFoundError) return new GrantServerError('NOT_FOUND', error.message, false); // @1
+  if (error instanceof AssessmentError) {
+    return error.code === 'NOT_FOUND'
+      ? new GrantServerError('NOT_FOUND', 'This opportunity has no extracted requirements yet, so it cannot be assessed.', false)
+      : new GrantServerError('VALIDATION_ERROR', error.message, false);
+  }
+  if (error instanceof DiscoveryError) {
+    return error.code === 'VALIDATION_ERROR'
+      ? new GrantServerError('VALIDATION_ERROR', error.message, false)
+      : new GrantServerError('API_ERROR', 'The grant search service could not be reached. Please try again in a moment.', true); // @2
+  }
+  if (error instanceof SimplerApiError) {
+    // Messages from this client never contain the key or response content, but the browser only needs the gist. // @3
+    return error.kind === 'config'
+      ? new GrantServerError('MISSING_CONFIG', 'Grant search needs SIMPLER_GRANTS_API_KEY to be set on the server.', false) // @4
+      : new GrantServerError('API_ERROR', 'The grant search service could not be reached. Please try again in a moment.', true);
+  }
+  if (error instanceof PrepareError) {
+    return error.code === 'NOT_FOUND'
+      ? new GrantServerError('NOT_FOUND', error.message, false)
+      : new GrantServerError('RATE_LIMIT_EXCEEDED', error.message, error.code === 'BUSY');
+  }
+  if (error instanceof FactsError) return new GrantServerError('VALIDATION_ERROR', error.message, false);
+  if (error instanceof PackageCorruptError) return new GrantServerError('API_ERROR', 'The stored data for this opportunity could not be read.', false);
+  return error; // @5
+}</pre>
+      <ol class="code-notes">
+        <li><strong>A pattern: check the type, return the safe version.</strong> <code>instanceof</code> asks "is this error one of those?".</li>
+        <li><strong>The model of the idea:</strong> a failed discovery search says only that the grant search "could not be reached", never the technical reason.</li>
+        <li><strong>The comment is the rule.</strong> Messages from the grants client never contain the key or response content, but the browser only needs the gist, so it gets the gist.</li>
+        <li><strong>One case gets a different message.</strong> A missing key is a setup problem the person (or developer) can fix, so it says which variable to set.</li>
+        <li><strong>An error nobody recognised is passed on unchanged,</strong> and the error handler will answer with a generic 500. Unknown failures are never explained in detail to the outside.</li>
+      </ol>
+      <h3>3. The error handler picks the status</h3>
+      <pre class="code" data-lang="ts" data-source="src/web/middleware/error-handler.ts:52-120">export function errorHandler(
+  err: any,
+  req: Request,
+  res: Response,
+  next: NextFunction
+): void {
+  // express.json() could not read the body (it is not valid JSON): the caller's mistake, so 400. The error object carries
+  // the raw body, which may hold what a person typed, so it is neither logged nor echoed.
+  if (err.type === 'entity.parse.failed') { // @1
+    logger.warn(`API error on ${req.method} ${req.path}: the request body was not valid JSON`);
+    res.status(400).json(errorResponse('The request is not valid.', 'VALIDATION_ERROR', false));
+    return;
+  }
+
+  logger.error(`API error on ${req.method} ${req.path}:`, err); // @2
+
+  // Handle GrantServerError
+  if (err instanceof GrantServerError) { // @3
+    res.status(getStatusCode(err.code)).json(
+      errorResponse(err.message, err.code, err.retryable)
+    );
+    return;
+  }
+
+  // Handle validation errors (from Zod or other validators)
+  if (err.name === 'ValidationError' || err.name === 'ZodError') { // @4
+    res.status(400).json(
+      errorResponse(
+        err.message || 'Invalid request parameters',
+        'VALIDATION_ERROR',
+        false
+      )
+    );
+    return;
+  }
+
+  // Handle generic errors
+  res.status(500).json( // @5
+    errorResponse(
+      'An unexpected error occurred. Please try again later.',
+      'INTERNAL_ERROR',
+      true
+    )
+  );
+}
+// ...
+function getStatusCode(errorCode: string): number {
+  switch (errorCode) {
+    case 'RATE_LIMIT_EXCEEDED': // @6
+      return 429;
+    case 'INVALID_API_KEY':
+    case 'MISSING_CONFIG':
+      return 503; // Service unavailable
+    case 'NOT_FOUND':
+      return 404;
+    case 'MISSING_PARAMETER':
+    case 'VALIDATION_ERROR':
+      return 400;
+    case 'API_TIMEOUT': // @7
+    case 'NETWORK_ERROR':
+    case 'API_ERROR':
+      return 502; // Bad gateway
+    default:
+      return 500;
+  }
+}</pre>
+      <ol class="code-notes">
+        <li><strong>Unreadable JSON is the caller's mistake,</strong> so it is a 400 with a fixed message. This error is checked first because the error object carries the raw text of the body, which may hold what a person typed: it is neither logged nor sent back. (The project once answered 500 here, because <code>express.json()</code> raises its own kind of error that this handler did not recognise; a test now pins the 400.)</li>
+        <li><strong>The full error goes to the log</strong> (for you, the developer), and only a safe version goes to the page.</li>
+        <li><strong>Our own error class</strong> becomes a response with its message, its code, and the status looked up from the code.</li>
+        <li><strong>Validation errors</strong> become a 400, whichever library raised them.</li>
+        <li><strong>Everything else</strong> becomes a 500 with a generic message. The real cause is in the log.</li>
+        <li><strong>Too many requests</strong> is status 429.</li>
+        <li><strong>Trouble talking to an outside service</strong> is 502 ("bad gateway"): the server is fine, the service behind it is not.</li>
+      </ol>
+      <table class="plain">
+        <thead><tr><th>Code in the envelope</th><th>HTTP status</th><th>When</th></tr></thead>
+        <tbody>
+          <tr><td><code>VALIDATION_ERROR</code>, <code>MISSING_PARAMETER</code></td><td>400</td><td>The request was malformed (including a body that is not valid JSON) or too long.</td></tr>
+          <tr><td><code>NOT_FOUND</code></td><td>404</td><td>Nothing there: an unknown path or an unprepared grant.</td></tr>
+          <tr><td><code>RATE_LIMIT_EXCEEDED</code></td><td>429</td><td>Too many requests, or a prepare job is already running.</td></tr>
+          <tr><td><code>API_ERROR</code>, <code>API_TIMEOUT</code>, <code>NETWORK_ERROR</code></td><td>502</td><td>The grants API (or another outside service) failed.</td></tr>
+          <tr><td><code>MISSING_CONFIG</code>, <code>INVALID_API_KEY</code></td><td>503</td><td>A needed key is not set on the server.</td></tr>
+          <tr><td>anything else</td><td>500</td><td>An unexpected failure.</td></tr>
+        </tbody>
+      </table>
+      <aside class="callout callout--why">
+        <p class="callout-title">Why it matters</p>
+        <p>An error message is a window into the system. A raw stack trace, a file path or the text of a model prompt shown to an outside visitor helps an attacker and confuses a user. The rule in this project is "log the detail, show the gist": the log has what a developer needs, the page has a sentence a person can act on.</p>
+      </aside>
+
+      <h2 id="limits">Rate limits</h2>
+      <p>A request to Find grants or Assess spends real money (model calls) and uses a quota at another company (the grants API). Without a limit, one noisy script could use it all. <code>express-rate-limit</code> counts requests per visitor in a time window and answers 429 over the limit.</p>
+      <pre class="code" data-lang="ts" data-source="src/web/routes/nofo.ts:74-82">function limiter(limit: number, windowMs: number, message: string) { // @1
+  return rateLimit({
+    windowMs, // @2
+    limit, // @3
+    standardHeaders: true, // @4
+    legacyHeaders: false,
+    message: { success: false, error: message, code: 'RATE_LIMIT_EXCEEDED', retryable: true }, // @5
+  });
+}</pre>
+      <ol class="code-notes">
+        <li><strong>A function that makes limiters.</strong> The app needs four kinds with different numbers, so a helper builds each one.</li>
+        <li><strong>The time window,</strong> in milliseconds: 60,000 is one minute.</li>
+        <li><strong>How many requests fit in that window</strong> for one visitor.</li>
+        <li><strong>Standard headers.</strong> <code>RateLimit-*</code> headers tell a well-behaved client how many requests it has left. The older <code>X-RateLimit-*</code> style is turned off.</li>
+        <li><strong>The over-the-limit answer is in the same envelope,</strong> with <code>retryable: true</code> because waiting does help.</li>
+      </ol>
+      <table class="plain">
+        <thead><tr><th>Limiter</th><th>Used by</th><th>Per window (default)</th><th>Why that size</th></tr></thead>
+        <tbody>
+          <tr><td>assess</td><td><code>POST /assess</code></td><td>10 (<code>CHAT_RATE_LIMIT_REQUESTS</code>)</td><td>Each turn makes several model calls.</td></tr>
+          <tr><td>discover</td><td><code>POST /discover</code>, <code>/project-description</code></td><td>the same number as assess</td><td>One model call plus up to four searches each.</td></tr>
+          <tr><td>prepare</td><td><code>POST /prepare</code></td><td>6</td><td>Downloads documents and spends many model calls. There is also a daily cap on jobs that really run (<code>PREPARE_DAILY_LIMIT</code>, 5).</td></tr>
+          <tr><td>read</td><td>every <code>GET</code></td><td>120</td><td>Cheap reads from local files, so generous.</td></tr>
+        </tbody>
+      </table>
+      <p>The window is <code>CHAT_RATE_LIMIT_WINDOW_MS</code> (60,000 ms by default). These numbers are examples of calibrating a limit to what a request costs: a limit that is too low blocks real people; one that is too high protects nothing.</p>
+
+      <h2 id="cors">CORS</h2>
+      <p>A browser lets a page read answers only from the site it came from, unless the server says otherwise with <button class="term" data-term="cors">CORS</button> headers. The one line that sets it:</p>
+      <pre class="code" data-lang="ts" data-source="src/web/api-server.ts:25-28">app.use(cors({
+  origin: process.env.CORS_ORIGINS?.split(',') || '*', // @1
+  credentials: true,
+}));</pre>
+      <ol class="code-notes">
+        <li><strong>Who may read the answers.</strong> <code>CORS_ORIGINS</code> can list allowed websites, separated by commas. Left unset, the app allows every origin (<code>'*'</code>). GrantFlow's own page needs no CORS at all because the same server delivers the page and the API; the setting matters only when a page on <em>another</em> website calls the API.</li>
+      </ol>
+      <aside class="callout callout--warn">
+        <p class="callout-title">Common mistake</p>
+        <p>Thinking CORS protects the API. It is an instruction to <em>browsers</em>. <code>curl</code>, scripts and other servers ignore it entirely. What actually protects the routes is validation, limits and the fact that keys never leave the server.</p>
+      </aside>
+
+      <h2 id="headers">Headers on a different kind of answer</h2>
+      <p>Most answers are JSON. One route sends a file: the original PDF of a notice. Files from outside are untrusted, so the response says exactly what it is and what the browser may do with it:</p>
+      <pre class="code" data-lang="ts" data-source="src/web/routes/nofo.ts:250-261">const { bytes, fileName } = await getOriginalPdf(store(), id, documentId(req.params.docId)).catch((e) =&gt; { throw translate(e); });
+// Served as a PDF only, never sniffed, never as an attachment of another type. The name is server-generated.
+res.set({ // @1
+  'Content-Type': 'application/pdf', // @2
+  'Content-Length': String(bytes.length),
+  'X-Content-Type-Options': 'nosniff', // @3
+  'Content-Disposition': `inline; filename="${fileName}"`, // @4
+  'Cross-Origin-Resource-Policy': 'same-origin', // @5
+  'Content-Security-Policy': "default-src 'none'; sandbox", // @6
+  'Cache-Control': 'private, max-age=300', // @7
+});
+res.send(bytes);</pre>
+      <ol class="code-notes">
+        <li><strong><code>res.set</code> sets several headers at once.</strong> Here they are the whole safety policy for this one answer.</li>
+        <li><strong>Always a PDF, never guessed.</strong> The type is fixed by the server, and the length is exact.</li>
+        <li><strong><code>nosniff</code>:</strong> do not try to work out a different type from the content.</li>
+        <li><strong><code>inline</code>:</strong> show it in the browser. The file name is generated by the server, never taken from the downloaded file's own name.</li>
+        <li><strong>Same-origin only:</strong> other websites may not embed this file.</li>
+        <li><strong>A content policy that forbids everything,</strong> and <code>sandbox</code> keeps any script inside the PDF from acting as part of this site.</li>
+        <li><strong>A short, private cache.</strong> The browser may reuse it for five minutes, and shared caches may not store it.</li>
+      </ol>
+
+      <h2 id="stream">One route, two kinds of answer</h2>
+      <p><code>/discover</code> and <code>/assess</code> can answer in the normal envelope, or as a stream if the URL ends with <code>?stream=1</code>. The decision, and the order of the checks, is worth reading:</p>
+      <pre class="code" data-lang="ts" data-source="src/web/routes/nofo.ts:297-308">res.set('Cache-Control', NO_STORE);
+if (req.query.stream !== '1') { // @1
+  const result = await run();
+  res.json(successResponse(result, result.shortlist.length));
+  return;
+}
+
+// Streaming: bad input is rejected here, before any stream starts, so it keeps its normal 400.
+if (!DiscoverInputSchema.safeParse(req.body).success) { // @2
+  throw new GrantServerError('VALIDATION_ERROR', 'The request is not valid.', false);
+}
+await streamLines(res, run, 'Discover'); // @3</pre>
+      <ol class="code-notes">
+        <li><strong>No <code>stream</code> parameter: the ordinary path.</strong> Run, then answer with the envelope.</li>
+        <li><strong>Bad input is refused <em>before</em> the stream starts.</strong> Once a stream begins, the status is already sent as 200, so a refusal after that could not use a proper 400. Checking first keeps the normal status for the normal mistakes.</li>
+        <li><strong>Only now does the stream start.</strong> The streaming lesson shows what <code>streamLines</code> does.</li>
+      </ol>
+
+      <aside class="callout callout--try">
+        <p class="callout-title">Try it</p>
+        <p>With the server running (<code>yarn dev:web</code>), send two bad requests and read the answers. Neither needs a key:</p>
+        <pre class="code" data-lang="bash" data-illustrative>curl -i -X POST http://localhost:3000/api/nofo/prepare \
+  -H 'Content-Type: application/json' -d '{"unexpected":1}'
+
+curl -i http://localhost:3000/api/nofo/does-not-exist</pre>
+        <p>The first is refused by the strict schema: status 400 with <code>VALIDATION_ERROR</code>. The second falls through every route to the catch-all: status 404 with <code>NOT_FOUND</code>. Both use the envelope. Change the first body to <code>{bad json</code> and you get the same 400: the JSON reader fails before your route runs, and the error handler turns that into the same safe answer. Now send the same request seven times within a minute: the prepare limiter allows six, so the seventh is answered with 429 and <code>RATE_LIMIT_EXCEEDED</code> before the body is even looked at (the limiter runs first).</p>
+      </aside>
+
+      <details class="check">
+        <summary>Check your understanding: why does the strict schema reject an unknown key instead of ignoring it?</summary>
+        <p><em>Answer: ignoring it would hide mistakes (a misspelled field would silently do nothing) and would let a caller smuggle in data the code never meant to read. Refusing makes the contract exact: the server accepts precisely the fields it describes.</em></p>
+      </details>
+      <details class="check">
+        <summary>Check your understanding: a route throws a <code>SimplerApiError</code>. What does the page receive, and what is in the log?</summary>
+        <p><em>Answer: <code>translate</code> turns it into a <code>GrantServerError</code> with a gist such as "The grant search service could not be reached", the code <code>API_ERROR</code>, retryable, which the handler sends as status 502 in the envelope. The log gets the error's details for the developer.</em></p>
+      </details>
+
+      <h2 id="recap">Recap: data in, data out</h2>
+      <table class="plain">
+        <thead><tr><th></th><th>What</th></tr></thead>
+        <tbody>
+          <tr><td>In</td><td>A method, a path, headers, a JSON body: all untrusted. Checked by Zod schemas and patterns before use.</td></tr>
+          <tr><td>Out (success)</td><td><code>{ success: true, data, count? }</code> with a normal status, or an NDJSON stream.</td></tr>
+          <tr><td>Out (failure)</td><td><code>{ success: false, error, code, retryable }</code> with a status from the code (400, 404, 429, 502, 503, 500).</td></tr>
+          <tr><td>Protections</td><td>Limits per visitor; strict input; safe messages; no-store; file headers; keys never leave the server.</td></tr>
+        </tbody>
+      </table>
+      <p>Where to look in the code: <code>src/web/api-server.ts</code> (the middleware chain), <code>src/web/routes/nofo.ts</code> (the routes, <code>translate</code>, the limiters), <code>src/web/middleware/error-handler.ts</code> (the envelope, the status table, <code>asyncHandler</code>), <code>src/types/index.ts</code> (<code>GrantServerError</code>), <code>src/nofo/discovery/schemas.ts</code> and <code>src/nofo/schemas.ts</code> (the schemas and ID patterns).</p>
+    </main>
+  </div>
+  <script src="/vendor/highlightjs/highlight.min.js"></script>
+  <script src="/learn/learn-util.js"></script>
+  <script src="/learn/learn-pages.js"></script>
+  <script src="/learn/glossary-data.js"></script>
+  <script src="/learn/learn-shapes.js"></script>
+  <script src="/learn/learn.js"></script>
+  <script src="/js/floating-menu.js"></script>
+</body>
+</html>

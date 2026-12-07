@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+  <link rel="icon" href="/favicon.ico?v=2" sizes="any">
+  <title>Find grants · Learn how GrantFlow works</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/theme-afs.css">
+  <link rel="stylesheet" href="/css/floating-menu.css">
+  <link rel="stylesheet" href="/css/learn.css">
+</head>
+<body data-page="find-grants">
+  <a class="skip-link" href="#content">Skip to the lesson</a>
+  <header class="learn-header" id="learnHeader"></header>
+  <div class="learn-layout">
+    <nav class="learn-sidebar" id="learnSidebar" aria-label="Lessons"></nav>
+    <main class="learn-article" id="content" tabindex="-1">
+      <noscript><p class="callout callout--warn">These lessons use JavaScript for the pop-up boxes, the code highlighting and the menu. Without it you can still read the text, but the pop-ups will not open. <a href="/learn/">Start page</a>.</p></noscript>
+
+      <p class="lesson-meta" data-lesson-meta></p>
+      <h1>Find grants: from a description to a short list</h1>
+      <p class="lesson-lead">This is the first full feature, built from everything in the earlier lessons. A person describes a transportation project in their own words and gets a short list of funding opportunities worth a look. Most of the work is ordinary code: filters, scores and rules. The model is used in three small places, and each is checked.</p>
+
+      <aside class="callout callout--goal">
+        <p class="callout-title">In this lesson</p>
+        <ul>
+          <li>The ten steps of one Find grants turn, and who does each (<span class="who who-code">code</span>, <span class="who who-model">model</span> or <span class="who who-api">outside API</span>).</li>
+          <li>Why it asks questions before searching, and what always ends the asking.</li>
+          <li>How searches are built from a profile, and why only a few fields are hard filters.</li>
+          <li>How listings are scored, signal by signal, with a worked example you can check.</li>
+          <li>What the result object holds, and what each part is for.</li>
+          <li>What this feature deliberately does not do.</li>
+        </ul>
+        <p>Prerequisites: <a href="/learn/data-flow.html">The journey of a request</a>, <a href="/learn/http-and-express.html">HTTP and Express</a> and <a href="/learn/llm-basics.html">Using a language model safely</a>.</p>
+      </aside>
+
+      <h2 id="goal">What the feature is for, and what it is not</h2>
+      <p>A state or local agency with a project (a bridge repair, a wildlife crossing, a traffic-signal upgrade) wants to know which federal funding notices are worth reading. Find grants builds a <strong>starting point</strong>: a short list, each with a plain "why it may fit" and "watch out for". It is <strong>not</strong> an eligibility decision, a recommendation, or a prediction of success, and every part of its output says so. The decision about what to apply for stays with people who read the notices.</p>
+
+      <h2 id="steps">One turn, step by step</h2>
+      <p>One call to <code>discoverTurn</code> (in <code>src/nofo/discovery/service.ts</code>) runs these steps in order. Open <button class="hop" data-hop="find-request">the first step</button> of the journey lesson for the data that goes in; the steps below are the ones that run on the server.</p>
+      <ol>
+        <li><span class="who who-model">Model</span> <strong>Read a profile</strong> from what the person wrote, or <span class="who who-code">code</span> a keyword reader if there is no model. <em>Output: a profile where every fact carries a verbatim quote.</em></li>
+        <li><span class="who who-code">Code</span> <strong>Decide whether to ask questions first.</strong> <em>Output: up to two fixed questions and no search yet, or "go ahead".</em></li>
+        <li><span class="who who-code">Code</span> <strong>Build the searches</strong> from the profile. <em>Output: one to three request bodies.</em></li>
+        <li><span class="who who-api">API</span> <strong>Run them in parallel</strong> against Simpler.Grants.gov. <em>Output: candidate listings.</em></li>
+        <li><span class="who who-code">Code</span> <strong>Score and rank</strong> every candidate. <em>Output: listings with a score, "why" lines and "watch out" lines.</em></li>
+        <li><span class="who who-code">Code</span> <strong>Widen the search</strong> beyond DOT only if too few listings matched.</li>
+        <li><span class="who who-api">API</span> and <span class="who who-code">code</span> <strong>Check which documents each listing has</strong> (names only; nothing is downloaded).</li>
+        <li><span class="who who-model">Model</span> <strong>Explain the search</strong> in plain language, checked by code, or a template.</li>
+        <li><span class="who who-model">Model</span> <strong>Write a reply</strong> that introduces the list, checked by code, or a template.</li>
+        <li><span class="who who-code">Code</span> <strong>Assemble the result.</strong> The server route then adds what the service does not know (which listings can already be assessed here).</li>
+      </ol>
+      <p>Each step reports itself as a progress line as it starts and ends (see the streaming lesson). The ids are:</p>
+      <table class="plain">
+        <thead><tr><th>Progress id</th><th>Step</th><th>Example message</th></tr></thead>
+        <tbody>
+          <tr><td><code>read</code>, <code>understood</code></td><td>1</td><td>"The language model has read your description." and "Understood: Bridge · County government · request $4 million"</td></tr>
+          <tr><td><code>ask</code></td><td>2</td><td>"I have 2 questions before I search."</td></tr>
+          <tr><td><code>plan</code>, <code>search:open_all</code>, <code>search:keywords</code></td><td>3 and 4</td><td>"Built 2 searches: ..." and "Simpler.Grants.gov answered: 11 listings for ..."</td></tr>
+          <tr><td><code>rank</code>, <code>widen</code></td><td>5 and 6</td><td>"Scoring 11 unique listings against your project..."</td></tr>
+          <tr><td><code>documents</code>, <code>explain</code>, <code>reply</code></td><td>7 to 9</td><td>"3 of 11 listings list a notice document; ..."</td></tr>
+        </tbody>
+      </table>
+
+      <h2 id="profile">1. The profile</h2>
+      <p>The first model call turns free text into a small structured profile: project types, applicant type, the federal request, the total cost, the state, and up to four search words. The model proposes; code keeps a value only if the applicant's own words contain its quote. You saw this in detail in the model lesson, and <button class="shape" data-shape="profile-shape">the profile structure</button> has a table of who fills in each field.</p>
+      <p>Two details matter later. First, the <strong>federal request</strong> (<code>federalAskUsd</code>) is kept separate from the <strong>total project cost</strong>, because award sizes are compared with what the applicant plans to ask for, never with what the whole project costs. Second, if there is no model, or it fails, <code>keywordProfile</code> reads the description with plain patterns and the result says so.</p>
+      <aside class="callout callout--warn">
+        <p class="callout-title">Common mistake</p>
+        <p>Mixing up the request and the total cost. A $15 million project that will ask for $6 million should be compared with listings by the <em>$6 million</em>. If the person gives one amount and it is unclear which it is, the profile records neither, and a question is asked later.</p>
+      </aside>
+
+      <h2 id="questions">2. Questions before searching</h2>
+      <p>A search with no project type returns the same few programs for everyone. So before it searches, Find grants asks for what is missing, in this order: project type, applicant, federal request. The questions are fixed templates; no model writes them. The rules are short enough to read in full:</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/discovery/service.ts:103-127">export const GUIDED_BATCH = 2; // @1
+// ...
+export function pendingQuestions(profile: ProjectProfile, asked: readonly GuidedQuestionId[] = []): GuidedQuestion[] {
+  const missing: GuidedQuestionId[] = [];
+  if (!hasProjectSignal(profile)) missing.push('projectType'); // @2
+  if (!profile.applicantType) missing.push('applicant');
+  if (!profile.federalAskUsd) missing.push('request');
+  return missing.filter((id) =&gt; !asked.includes(id)).map((id) =&gt; ({ id, text: QUESTION_TEXT[id] })); // @3
+}
+
+/** The questions to ask before searching, or none when the search should go ahead. */
+export function guidedQuestions(profile: ProjectProfile, messageCount: number, forced: boolean, asked: readonly GuidedQuestionId[] = []): GuidedQuestion[] {
+  // At the message limit the applicant cannot answer another question, so a list is always returned.
+  if (forced || messageCount &gt;= MAX_USER_MESSAGES) return []; // @4
+  return pendingQuestions(profile, asked).slice(0, GUIDED_BATCH); // @5
+}</pre>
+      <ol class="code-notes">
+        <li><strong>At most two at a time.</strong> A long list of questions feels like a form; two keep it a conversation.</li>
+        <li><strong>A question is asked only if its answer is missing.</strong> No project signal means the project type is missing. (A "phase" question exists but is not asked: its answer would not change the search or the ranking.)</li>
+        <li><strong>Skip what was already asked,</strong> if the page says the person chose not to answer it, and return at most two.</li>
+        <li><strong>The first way out: the message limit.</strong> At six messages there is nothing more the person can answer, so a list is always returned.</li>
+        <li><strong>Otherwise: ask, and do not search yet.</strong> Nothing has been sent to the grants API.</li>
+      </ol>
+      <p>The second way out is the <strong>"Search now"</strong> button, which sets <code>forceResults</code> in the request. The feature is built to guide, never to trap. Open <button class="shape" data-shape="find-ask">the three cases</button> (the tests run the real function on each).</p>
+      <p>When a turn stops at a question, the result has <code>stage: 'ask'</code> and an empty list. When it searches, <code>stage: 'results'</code>.</p>
+
+      <h2 id="plans">3. Building the searches</h2>
+      <p>A "plan" is one request body for the grants API plus a plain label. Code builds them from the profile. The file begins with a comment that records what was learned by probing the real API, and that is the reason for the design:</p>
+      <ul>
+        <li>The API's own filters for applicant type, award size and cost sharing are unreliable (the data is often empty or "other"), so they are <strong>not</strong> used as hard filters. They are used for scoring, which only reorders.</li>
+        <li>On the day it was probed (2026-11-04) only 11 U.S. DOT opportunities were open, so pulling <em>all</em> of them is cheap, and it is always done. A keyword-only search would have missed broad programs (the word "bridge" matched none of the 11).</li>
+        <li>A keyword search runs beside it, because a text match is still the best relevance signal.</li>
+        <li>The query text is capped at 100 characters, or the API refuses it with an error.</li>
+      </ul>
+      <pre class="code" data-lang="ts" data-source="src/nofo/discovery/filters.ts:46-74">export function primaryPlans(profile: ProjectProfile, options: PlanOptions): SearchPlan[] {
+  const plans: SearchPlan[] = [
+    {
+      id: 'open_all',
+      label: 'All open U.S. DOT opportunities',
+      detail: 'Agency: U.S. Department of Transportation. Status: posted or forecasted. Soonest deadline first.',
+      body: {
+        filters: { top_level_agency: { one_of: [DOT_TOP_LEVEL_AGENCY] }, opportunity_status: { one_of: OPEN_STATUSES } }, // @1
+        pagination: page(50, 'close_date', 'ascending'), // @2
+      },
+    },
+  ];
+
+  if (options.includeHistorical) { // @3
+    plans.push({
+      id: 'historical_recent',
+      label: 'Recent closed and archived U.S. DOT opportunities',
+      detail: 'Agency: U.S. Department of Transportation. Status: closed or archived. Most recently posted first (historical, not open for applications).',
+      body: {
+        filters: { top_level_agency: { one_of: [DOT_TOP_LEVEL_AGENCY] }, opportunity_status: { one_of: HISTORICAL_STATUSES } },
+        pagination: page(100, 'post_date', 'descending'),
+      },
+    });
+  }
+
+  const keywords = keywordPlan(profile, options, 'dot'); // @4
+  if (keywords) plans.push(keywords);
+  return plans;
+}</pre>
+      <ol class="code-notes">
+        <li><strong>Filters on reliable fields only:</strong> the top-level agency is DOT, and the status is posted or forecasted (open now or announced).</li>
+        <li><strong>Page size and order.</strong> Up to 50 results, soonest deadline first.</li>
+        <li><strong>Closed and archived opportunities are included only if the person ticked the box.</strong> They are labelled historical because they are not open for applications.</li>
+        <li><strong>The keyword search</strong> is added when the profile has search words.</li>
+      </ol>
+      <pre class="code" data-lang="ts" data-source="src/nofo/discovery/filters.ts:81-109">function keywordPlan(profile: ProjectProfile, options: PlanOptions, scope: 'dot' | 'any_agency'): SearchPlan | null {
+  const query = buildQuery(profile.terms); // @1
+  if (!query) return null;
+  const statuses: SearchStatus[] = options.includeHistorical ? [...OPEN_STATUSES, ...HISTORICAL_STATUSES] : OPEN_STATUSES;
+  const statusText = options.includeHistorical ? 'any status including closed and archived' : 'posted or forecasted';
+  if (scope === 'dot') {
+    return {
+      id: 'keywords',
+      label: `U.S. DOT opportunities matching: ${profile.terms.slice(0, 4).join(', ')}`,
+      detail: `Agency: U.S. Department of Transportation. Status: ${statusText}. Any of the words, best text match first.`,
+      body: {
+        query,
+        query_operator: 'OR', // @2
+        filters: { top_level_agency: { one_of: [DOT_TOP_LEVEL_AGENCY] }, opportunity_status: { one_of: statuses } },
+        pagination: page(25, 'relevancy', 'descending'), // @3
+      },
+    };
+  }
+  return {
+    id: 'beyond_dot',
+    label: `Transportation-tagged opportunities from any agency matching: ${profile.terms.slice(0, 4).join(', ')}`,
+    detail: `Any agency. Category: transportation or infrastructure investment. Status: ${statusText}. Any of the words, best text match first.`,
+    body: {
+      query,
+      query_operator: 'OR',
+      filters: { opportunity_status: { one_of: statuses }, funding_category: { one_of: TRANSPORTATION_CATEGORIES } }, // @4
+      pagination: page(25, 'relevancy', 'descending'),
+    },
+  };</pre>
+      <ol class="code-notes">
+        <li><strong>The words come from the profile</strong> (quote-grounded, plus a few vocabulary words code adds for the project type). <code>buildQuery</code> cleans them and keeps the query short.</li>
+        <li><strong>"OR": any of the words.</strong> A listing is kept if it matches any search word, so a broad program is not lost because it lacks one.</li>
+        <li><strong>Best text match first.</strong> The API's own relevance sort is used for this search only.</li>
+        <li><strong>The wider search:</strong> any agency, but only listings tagged as transportation or infrastructure investment. Used in step 6.</li>
+      </ol>
+      <p>Open <button class="shape" data-shape="find-plan">the two request bodies</button> built for the sample project. The tests check that they are exactly what the code produces.</p>
+
+      <h2 id="searching">4. Running them in parallel, with a cache</h2>
+      <p>The searches do not depend on each other, so they run at the same moment, and one failing search must not lose the others.</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/discovery/search.ts:56-88">export async function runPlans(
+  source: OpportunitySearchSource,
+  plans: SearchPlan[],
+  cache?: SearchCache,
+  hooks: PlanHooks = {},
+  needRaw = false
+): Promise&lt;PlanOutcome[]&gt; {
+  return Promise.all( // @1
+    plans.map(async (plan): Promise&lt;PlanOutcome&gt; =&gt; {
+      hooks.onStart?.(plan);
+      const outcome = await runOne(source, plan, cache, needRaw);
+      hooks.onDone?.(outcome);
+      return outcome;
+    })
+  );
+}
+// ...
+async function runOne(source: OpportunitySearchSource, plan: SearchPlan, cache: SearchCache | undefined, needRaw: boolean): Promise&lt;PlanOutcome&gt; {
+  const key = JSON.stringify(plan.body); // @2
+  const hit = cache?.get(key);
+  // A cached answer is only reused for inspection if it still has the raw response (raw bodies are kept in the cache
+  // only when someone asked to inspect them, to keep memory small).
+  if (hit &amp;&amp; (!needRaw || hit.raw !== undefined)) return { plan, result: hit, error: null, cached: true, elapsedMs: 0 }; // @3
+  const started = Date.now();
+  try {
+    const result = await source.searchOpportunities(plan.body);
+    cache?.set(key, needRaw ? result : { ...result, raw: undefined }); // @4
+    return { plan, result, error: null, cached: false, elapsedMs: Date.now() - started };
+  } catch (error) {
+    const message = error instanceof Error &amp;&amp; error.name === 'SimplerApiError' ? error.message : 'The search failed unexpectedly.'; // @5
+    return { plan, result: null, error: message, cached: false, elapsedMs: Date.now() - started };
+  }
+}</pre>
+      <ol class="code-notes">
+        <li><strong><code>Promise.all</code> runs every plan at once</strong> and waits for all of them. Each plan reports to the progress hooks as it starts and ends.</li>
+        <li><strong>The cache key is the request body itself,</strong> as text. The same search gives the same key.</li>
+        <li><strong>A recent identical answer is reused</strong> and no request is sent. The grants API allows only so many requests a minute, and a person often sends two messages in a row.</li>
+        <li><strong>A real request, then remember the answer.</strong> The raw response is kept only when someone asked to inspect it, to keep memory small.</li>
+        <li><strong>A failure becomes a plain outcome, not an exception.</strong> The message is the safe one from the client. Back in <code>discoverTurn</code>: if every search failed the turn fails; if only some did, a warning is added and the rest are used.</li>
+      </ol>
+      <p>The cache is a small in-memory object: ten minutes and at most a hundred entries. On a serverless host it lives only as long as that function instance does, which is fine for a speed-up.</p>
+
+      <h2 id="scoring">5. Scoring: a sum of visible signals</h2>
+      <p>Now the candidates are scored and sorted. <strong>No model is involved.</strong> Every point comes from a rule below, every rule records itself, and every line shown to the person ("why it may fit", "watch out for") is written from the listing's own fields.</p>
+      <p>First, the main relevance signal: do the project's words appear in the title or the description?</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/discovery/rank.ts:121-139">// --- Text match: the main relevance signal -------------------------------------------------
+let termMatched = false;
+let specificMatched = false;
+let specificInTitle = false;
+for (const term of profile.terms) { // @1
+  const generic = GENERIC_TERMS.has(term); // @2
+  if (termHits(term, title)) {
+    add(generic ? 4 : 12, `“${term}” in the title`); // @3
+    termMatched = true;
+    if (!generic) specificMatched = true;
+    if (!generic) specificInTitle = true;
+    why.push(`"${term}" appears in the title`);
+  } else if (body &amp;&amp; termHits(term, body)) {
+    add(generic ? 2 : 6, `“${term}” in the description`); // @4
+    termMatched = true;
+    if (!generic) specificMatched = true;
+    why.push(`Its description mentions "${term}"`);
+  }
+}</pre>
+      <ol class="code-notes">
+        <li><strong>Each search word is tried on each listing.</strong></li>
+        <li><strong>A very general word counts for less.</strong> "infrastructure" appears in many titles, so it is scored 4 and 2 instead of 12 and 6.</li>
+        <li><strong>A word in the title is worth 12 points,</strong> and the "why" line says so in plain words.</li>
+        <li><strong>A word only in the description is worth 6.</strong> Words are matched by their first letters at a word start ("bridges" matches "bridge").</li>
+      </ol>
+      <p>Then a soft check on applicant type. Large general programs often list only "other", so this is a nudge and never a filter:</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/discovery/rank.ts:151-167">// --- Applicant type (soft: large general-purpose programs list only "other") ---------------
+const types = candidate.applicantTypes;
+const wanted = profile.applicantType ? APPLICANT_API_TYPES[profile.applicantType.value] : []; // @1
+if (profile.applicantType &amp;&amp; wanted.length &gt; 0) {
+  const label = APPLICANT_LABELS[profile.applicantType.value];
+  if (types.some((t) =&gt; wanted.includes(t))) { // @2
+    add(6, 'Lists your applicant type');
+    why.push(`Lists ${label} as eligible applicants`);
+  } else if (types.includes('unrestricted')) { // @3
+    add(3, 'Open to any applicant type');
+  } else if (types.length &gt; 0 &amp;&amp; types.every((t) =&gt; t === 'other')) { // @4
+    watch.push(`Applicant types are listed only as "other", so check the notice to see whether ${label} can apply`);
+  } else if (types.length &gt; 0) { // @5
+    add(-10, 'Listed applicant types do not include yours');
+    watch.push(`The listing's applicant types do not include ${label}; check the notice`);
+  }
+}</pre>
+      <ol class="code-notes">
+        <li><strong>The API's applicant types for what the person said.</strong> A county maps to <code>county_governments</code>. Types with no API equivalent (a metropolitan planning organisation) map to nothing, so nothing is scored.</li>
+        <li><strong>Lists the person's type:</strong> +6 and a "why" line.</li>
+        <li><strong>Open to anyone:</strong> +3.</li>
+        <li><strong>Only "other":</strong> no points, but a caution: the notice has to be read to know. This is the honest answer when the metadata does not say.</li>
+        <li><strong>Lists other types and not theirs:</strong> -10 and a caution. It is still shown, because the data may be wrong.</li>
+      </ol>
+      <p>Then the award size, always compared with the <strong>request</strong>, never with the total cost:</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/discovery/rank.ts:194-209">// --- Award size against the stated federal request (never against total project cost) ------
+const ask = profile.federalAskUsd?.value; // @1
+if (ask !== undefined) {
+  if (candidate.awardCeiling !== null &amp;&amp; candidate.awardCeiling &gt; 0) { // @2
+    if (candidate.awardCeiling &gt;= ask) { // @3
+      add(4, 'Maximum award covers your request');
+      why.push(`Maximum award (${money(candidate.awardCeiling)}) covers your stated request (${money(ask)})`);
+    } else {
+      add(-6, 'Maximum award is below your request'); // @4
+      watch.push(`Maximum award (${money(candidate.awardCeiling)}) is below your stated request (${money(ask)})`);
+    }
+  }
+  if (candidate.awardFloor !== null &amp;&amp; candidate.awardFloor &gt; ask) { // @5
+    watch.push(`Minimum award (${money(candidate.awardFloor)}) is above your stated request (${money(ask)})`);
+  }
+}</pre>
+      <ol class="code-notes">
+        <li><strong>Only when the person gave a request.</strong></li>
+        <li><strong>Only when the listing states a maximum.</strong> No data means no points and no guess.</li>
+        <li><strong>The maximum covers the request:</strong> +4.</li>
+        <li><strong>The maximum is below the request:</strong> -6 and a caution that names both amounts.</li>
+        <li><strong>The minimum award is above the request:</strong> a caution only. Many programs have floors the applicant could not meet.</li>
+      </ol>
+      <p>There are more signals (a different mode, tagged as transportation, status and closing date, cost sharing), all in the same file, each one a few lines. Open <button class="shape" data-shape="find-score">a worked example</button> to see one listing scored signal by signal: 48 points, and the list of exactly which rules produced them. The numbers on that page are checked against the real function by the tests.</p>
+      <h3>Sorting and folding</h3>
+      <p>Programs are re-published each year. "Wildlife Crossings Pilot Program FY2025" and "...FY2026" are one program, so listings are grouped by a normalised title (the year labels are removed) and only the best-scoring edition is kept, with a count of the others. Then:</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/discovery/rank.ts:240-242">// A listing that matches the project's words always comes before one that does not; within each group, best score first.
+const tier = (r: Ranked): number =&gt; (r.match === 'likely' ? 0 : 1); // @1
+return folded.sort((a, b) =&gt; tier(a) - tier(b) || b.score - a.score || (a.candidate.title ?? '').localeCompare(b.candidate.title ?? '')); // @2</pre>
+      <ol class="code-notes">
+        <li><strong>A listing whose words matched always comes before one that did not.</strong> A high score from other signals (open, covers the request) cannot lift a program that has nothing to do with the project above one that does.</li>
+        <li><strong>Within each group, best score first,</strong> with the title as a final tie-breaker so the order is the same every time.</li>
+      </ol>
+      <pre class="code" data-lang="ts" data-source="src/nofo/discovery/rank.ts:213-217">const termsKnown = profile.terms.length &gt; 0;
+// A program for a different mode (rail, aviation, wildlife crossings...) stays "likely" only if a specific project word is in
+// its TITLE; a word like "safety" in its description is not enough, because almost every program mentions it.
+const match: Ranked['match'] = termsKnown &amp;&amp; termMatched &amp;&amp; (modeConflicts.length === 0 || specificInTitle) ? 'likely' : 'weaker'; // @1
+if (match === 'weaker' &amp;&amp; termsKnown &amp;&amp; transportTagged) why.push('No project keyword matched closely');</pre>
+      <ol class="code-notes">
+        <li><strong>"likely" is not "eligible".</strong> It means a project word matched (and, for a program about a different mode such as rail, that the word is in the title). Anything else is "weaker", and still shown with its cautions. Nothing is thrown away for being a weaker match.</li>
+      </ol>
+      <aside class="callout callout--why">
+        <p class="callout-title">Why it matters</p>
+        <p>A score you cannot explain is a score nobody can fix. Because every signal is recorded with its points, the page can show "all listings and their scores" for anyone to inspect, a developer can see exactly why a listing was high or low, and a test can pin the numbers down. This is the opposite of asking a model to "rank these": the same input always gives the same order, and the reasons are facts from the listing.</p>
+      </aside>
+
+      <h2 id="widen">6. Widening only when needed</h2>
+      <pre class="code" data-lang="ts" data-source="src/nofo/discovery/service.ts:301-306">// Widen beyond DOT only when too few listings matched the project's words.
+let widenedAfterLikely: number | null = null;
+if (ready &amp;&amp; likelyCount(ranked) &lt; SHORTLIST_MIN) { // @1
+  const widening = wideningPlan(profile, planOptions); // @2
+  if (widening) {
+    widenedAfterLikely = likelyCount(ranked);</pre>
+      <ol class="code-notes">
+        <li><strong>Fewer than four listings matched the project's words</strong> (<code>SHORTLIST_MIN</code>), and the project is understood.</li>
+        <li><strong>Then one more search is built:</strong> any agency, transportation-tagged, matching the same words. It is run, its results are merged in, and all candidates are scored again.</li>
+      </ol>
+      <p>The explanation text later says when the search was widened, so the person is not misled about where the list came from.</p>
+
+      <h2 id="documents">7. Which listings have documents?</h2>
+      <p>A listing is only useful for the next feature (Assess) if its notice can be downloaded and read. So the server asks the grants API for each listed opportunity's attachment <em>names</em> (nothing is downloaded), marks which have a notice document, and puts the ones with none last. "None listed" means none are listed on Simpler.Grants.gov, not that none exist. Recent answers are cached, so a repeated search does not repeat the checks.</p>
+
+      <h2 id="words">8 and 9. The words around the list</h2>
+      <p>Only now does the model write anything for a person to read, and it writes from material that code produced. First the explanation of the search, checked, with a template fallback:</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/discovery/explain.ts:82-124">export function checkExplanation(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const text = raw.replace(/\s+/g, ' ').trim();
+  if (text.length &lt; 40 || text.length &gt; 900) return null; // @1
+  if (/https?:\/\/|www\.|[&lt;&gt;`]|\*\*|^[-*•#]/.test(text)) return null; // @2
+  if (/\b(you are|you're|you will be|you'll be)\s+(eligible|qualified|guaranteed|certain)\b|\b(will|would)\s+(win|receive|be funded)\b|\bguarantee/i.test(text)) return null; // @3
+  return text;
+}
+// ...
+export async function explainSearch(input: ExplainInput, llm: LlmFn | null | undefined): Promise&lt;SearchExplanation&gt; {
+  const fallback = (): SearchExplanation =&gt; ({ text: codeExplanation(input), source: 'code' });
+  if (!llm) return fallback(); // @4
+  try {
+    const result = await llm({ system: EXPLAIN_SYSTEM_PROMPT, user: buildExplainUserMessage(input), schema: EXPLAIN_JSON_SCHEMA, maxTokens: 500 }); // @5
+    if (result.stopReason === 'refusal' || result.stopReason === 'max_tokens') return fallback();
+    const wire = JSON.parse(result.text) as { explanation?: unknown };
+    const text = checkExplanation(wire.explanation); // @6
+    return text ? { text, source: 'model' } : fallback();
+  } catch {
+    // The explanation is optional: any failure (the call, or unreadable output) falls back to the template.
+    return fallback();
+  }
+}</pre>
+      <ol class="code-notes">
+        <li><strong>A sensible length:</strong> 40 to 900 characters.</li>
+        <li><strong>No links, markup or bullet characters.</strong></li>
+        <li><strong>No claim of eligibility or guaranteed success.</strong></li>
+        <li><strong>No model configured:</strong> the template at once.</li>
+        <li><strong>The call,</strong> with a fixed prompt and the schema <code>{ explanation: string }</code>.</li>
+        <li><strong>The text is checked.</strong> If it fails (or the call, or the JSON, fails) the template is used and the result records <code>source: 'code'</code>.</li>
+      </ol>
+      <p>Then the reply that introduces the list. What the model is shown is worth reading, because it shows the principle "show the model only what code has already decided":</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/discovery/reply.ts:93-105">export function buildFindReplyUserMessage(input: FindReplyInput, options: { forModel?: boolean } = {}): string {
+  const forModel = options.forModel !== false; // @1
+  const shown = input.shown.slice(0, MAX_SHOWN);
+  const listings = shown.map((s, i) =&gt; ({
+    handle: `L${i + 1}`, // @2
+    title: s.title,
+    status: s.status,
+    closes: s.closeDate,
+    maximumAward: s.awardCeiling ? usd(s.awardCeiling) : null,
+    fitsProjectWords: s.match === 'likely',
+    fit: s.whyItMayFit.slice(0, 4), // @3
+    cautions: s.watchOuts.slice(0, 3), // @4
+  }));</pre>
+      <ol class="code-notes">
+        <li><strong>Two versions of the same message.</strong> With <code>forModel: true</code> it includes the applicant's words; with <code>false</code> it is only what code produced. The second is what the reply's numbers are checked against, so a number can come from the listings but never from the applicant's own text or the model's memory.</li>
+        <li><strong>Each listing gets a short handle</strong> (<code>L1</code>, <code>L2</code>) so the model can say which ones it relied on without copying titles or ids.</li>
+        <li><strong>The "fit" lines are the ones code wrote,</strong> at most four.</li>
+        <li><strong>So are the cautions,</strong> at most three. The model may mention at most two of them and must not invent more. The prompt forbids recommending a program or speaking of eligibility; <code>reply-check.ts</code> enforces it (the model lesson shows the whole function and its fallback reasons).</li>
+      </ol>
+
+      <h2 id="result">10. The result</h2>
+      <p>Everything is gathered into one object. Its fields tell you how the feature is organised:</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/discovery/service.ts:429-457">return {
+  preliminary: true, // @1
+  stage: 'results', // @2
+  profile,
+  questions: refinementQuestions(profile, messages.length, forced, asked),
+  shortlist, // @3
+  showFirst: RESULTS_SHOWN_FIRST,
+  searches: describeSearches(all),
+  summary,
+  warnings,
+  includeHistorical,
+  disclaimer: DISCOVERY_DISCLAIMER,
+  trace: buildTrace({ // @4
+    reader,
+    messageCount: messages.length,
+    profile,
+    rejected,
+    terms: termTrace,
+    plans: all.map((o) =&gt; o.plan),
+    includeHistorical,
+    widenedAfterLikely,
+    minimumLikely: SHORTLIST_MIN,
+  }),
+  scored: describeScored(ranked, new Set(shortlist.map((s) =&gt; s.opportunityId))), // @5
+  apiCalls: all.map((o) =&gt; describeApiCall(o, baseUrl)),
+  explanation, // @6
+  reply,
+  ...(inspect ? { inspection: describeInspection(all) } : {}), // @7
+};</pre>
+      <ol class="code-notes">
+        <li><strong><code>preliminary: true</code> always.</strong> The type is the literal <code>true</code>, so code cannot produce a result that is not labelled preliminary.</li>
+        <li><strong><code>stage</code></strong> says whether this is a question turn or a list.</li>
+        <li><strong>The list.</strong> Each item is a <code>ShortlistItem</code> (see <button class="shape" data-shape="find-rank">the list item</button>), with code-written reasons and cautions.</li>
+        <li><strong>The trace.</strong> How each request parameter was built and who decided it (a rule, the applicant's words, or a checkbox). It powers the "how this was built" panel.</li>
+        <li><strong>All scored listings</strong> with the parts of each score (for the "all listings and their scores" box).</li>
+        <li><strong>The two model-written texts,</strong> each with its <code>source</code> so the page can label it as model or template, and the fallback reason if any.</li>
+        <li><strong>Optional extras.</strong> The raw requests and responses are included only when the request asked to inspect them. The API key is never part of this: it is a header and is never recorded.</li>
+      </ol>
+      <p>The server route adds two more things the service cannot know: for each listing, whether this server already holds extracted requirements (<code>readyToAssess</code>), and which documents are downloaded here. It also remembers which opportunity ids were just shown, because the Prepare route will accept only those.</p>
+      <table class="plain">
+        <thead><tr><th>Field</th><th>Written by</th><th>Used for</th></tr></thead>
+        <tbody>
+          <tr><td><code>profile</code></td><td><span class="who who-model">Model</span> proposes, <span class="who who-code">code</span> verifies</td><td>Search, ranking, and the words around the list</td></tr>
+          <tr><td><code>questions</code></td><td><span class="who who-code">Code</span> (fixed text)</td><td>Asking, or refinements after "Search now"</td></tr>
+          <tr><td><code>shortlist[]</code></td><td><span class="who who-code">Code</span> from API fields</td><td>The cards, best first, five shown at first</td></tr>
+          <tr><td><code>summary</code></td><td><span class="who who-code">Code</span></td><td>The one-line headline for the turn</td></tr>
+          <tr><td><code>explanation</code>, <code>reply</code></td><td><span class="who who-model">Model</span> if it passed the checks, else a <span class="who who-code">template</span></td><td>The conversational text</td></tr>
+          <tr><td><code>warnings[]</code></td><td><span class="who who-code">Code</span></td><td>Anything that went worse than usual (a failed search, no model)</td></tr>
+          <tr><td><code>disclaimer</code></td><td><span class="who who-code">Code</span> (constant)</td><td>The "preliminary, not an eligibility decision" text, always</td></tr>
+        </tbody>
+      </table>
+
+      <h2 id="limits">What this feature does not do, on purpose</h2>
+      <ul>
+        <li><strong>It does not decide eligibility.</strong> "Likely" means a word matched. A listing whose applicant types do not include the person's is still shown, with a caution, because the metadata can be wrong.</li>
+        <li><strong>It does not rank by how likely a win is.</strong> Competitiveness is out of scope.</li>
+        <li><strong>It does not read the notices.</strong> Reasons come from the listing's own fields. Reading the notice is the next feature.</li>
+        <li><strong>It is a simple scorer with known quirks.</strong> Overlapping search words each score (the worked example does exactly that), and a short project description gives few signals. The list is a starting point, and the page says so.</li>
+        <li><strong>It sees only what the API lists.</strong> If a listing has no documents on Simpler.Grants.gov, the notice may still exist elsewhere.</li>
+      </ul>
+
+      <aside class="callout callout--try">
+        <p class="callout-title">Try it</p>
+        <p>Run the whole pipeline from a terminal (it needs both keys). The last two lines show the other paths:</p>
+        <pre class="code" data-lang="bash" data-illustrative>yarn nofo:find "We are a county planning a wildlife crossing and would request about $4 million"
+yarn nofo:find "We plan a bridge repair" --guided       # the page's question rules
+yarn nofo:find "We plan a bridge repair" --historical   # also closed and archived listings</pre>
+        <p>Read the output from the top: what was understood, which searches ran, and the list with its reasons and cautions. Then change the description (add "city" or "$20 million") and see which signals change. In the browser, open the "all listings and their scores" box and match a score against the rules above.</p>
+      </aside>
+
+      <details class="check">
+        <summary>Check your understanding: why are applicant type and award size scored instead of used as filters?</summary>
+        <p><em>Answer: the grants API's metadata for them is often empty or "other". As hard filters they would silently remove real opportunities, for example a large general program that lists only "other". As scores they only change the order, and a caution tells the person to read the notice.</em></p>
+      </details>
+      <details class="check">
+        <summary>Check your understanding: the person writes "our project costs $15 million and we will ask for $6 million". Which number is compared with a program's maximum award, and why?</summary>
+        <p><em>Answer: $6 million, the federal request. A program's award size is the amount it can give, so it is compared with what the applicant plans to ask for. Comparing it with the total project cost would wrongly mark many programs as too small.</em></p>
+      </details>
+      <details class="check">
+        <summary>Check your understanding: what always ends the asking of questions?</summary>
+        <p><em>Answer: the "Search now" button, and the message limit of six. At the limit a list is always returned.</em></p>
+      </details>
+
+      <h2 id="recap">Recap: data in, data out</h2>
+      <table class="plain">
+        <thead><tr><th></th><th>What</th></tr></thead>
+        <tbody>
+          <tr><td>In</td><td>One to six messages (and a few switches): <button class="shape" data-hop="find-request">the request</button>.</td></tr>
+          <tr><td>Steps</td><td>Profile, questions, plans, parallel searches with a cache, scoring, widening, document check, explanation, reply, result.</td></tr>
+          <tr><td>Out</td><td>A <code>DiscoverResult</code>: a stage, a profile, questions, a shortlist with code-written reasons, two labelled model-or-template texts, warnings and a disclaimer.</td></tr>
+          <tr><td>Rules</td><td>Only reliable fields are filters; every score is a visible sum; the model never ranks or recommends; "likely" is never "eligible".</td></tr>
+        </tbody>
+      </table>
+      <p>Where to look in the code: <code>src/nofo/discovery/service.ts</code> (the whole turn), <code>profile.ts</code>, <code>filters.ts</code>, <code>search.ts</code>, <code>rank.ts</code>, <code>explain.ts</code>, <code>reply.ts</code>, <code>schemas.ts</code> (the types), <code>src/web/routes/nofo.ts</code> (the route), and <code>public/js/discover.js</code> (the page). Each has a test file beside it.</p>
+    </main>
+  </div>
+  <script src="/vendor/highlightjs/highlight.min.js"></script>
+  <script src="/learn/learn-util.js"></script>
+  <script src="/learn/learn-pages.js"></script>
+  <script src="/learn/glossary-data.js"></script>
+  <script src="/learn/learn-shapes.js"></script>
+  <script src="/learn/learn.js"></script>
+  <script src="/js/floating-menu.js"></script>
+</body>
+</html>

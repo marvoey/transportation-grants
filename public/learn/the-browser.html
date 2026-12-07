@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+  <link rel="icon" href="/favicon.ico?v=2" sizes="any">
+  <title>The browser side · Learn how GrantFlow works</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/theme-afs.css">
+  <link rel="stylesheet" href="/css/floating-menu.css">
+  <link rel="stylesheet" href="/css/learn.css">
+</head>
+<body data-page="the-browser">
+  <a class="skip-link" href="#content">Skip to the lesson</a>
+  <header class="learn-header" id="learnHeader"></header>
+  <div class="learn-layout">
+    <nav class="learn-sidebar" id="learnSidebar" aria-label="Lessons"></nav>
+    <main class="learn-article" id="content" tabindex="-1">
+      <noscript><p class="callout callout--warn">These lessons use JavaScript for the pop-up boxes, the code highlighting and the menu. Without it you can still read the text, but the pop-ups will not open. <a href="/learn/">Start page</a>.</p></noscript>
+
+      <p class="lesson-meta" data-lesson-meta></p>
+      <h1>The browser side: a web page with no framework</h1>
+      <p class="lesson-lead">Everything you have read so far ran on the server. This lesson is about the other end: the page a person actually uses. It is plain JavaScript files, loaded one after another, with no React, no build step and no bundler. That makes it a good place to see what frameworks do for you, and what you must do yourself when you do not have one.</p>
+
+      <aside class="callout callout--goal">
+        <p class="callout-title">In this lesson</p>
+        <ul>
+          <li>How a page is made of plain scripts, why their <strong>order</strong> matters, and the <button class="term" data-term="iife">IIFE</button> pattern each one uses.</li>
+          <li>Where the page keeps its state, and why the server cannot do it for the page.</li>
+          <li>How text from the server and from people is put on the page safely (<button class="term" data-term="textcontent">textContent</button>, never HTML).</li>
+          <li>One whole turn of the Assess conversation, from the Send button to the reply on screen.</li>
+          <li>How scripts talk to each other with <button class="term" data-term="custom-event">custom events</button>, how the typing effect and the pop-up boxes work, and how <strong>demo mode</strong> replaces the network without changing the page code.</li>
+        </ul>
+        <p>Prerequisites: <a href="/learn/streaming.html">Streaming progress</a> and <a href="/learn/assess.html">Assess a project</a>.</p>
+      </aside>
+
+      <h2 id="idea">What "no framework" means here</h2>
+      <p>A framework such as React or Vue gives you three things: a way to <strong>split the page into pieces</strong>, a place to <strong>keep state</strong> that updates the screen when it changes, and a <strong>build step</strong> that bundles everything into a file the browser can read. GrantFlow's page (<code>chat.html</code> with the files in <code>public/js/</code>) has none of them, on purpose. <code>CLAUDE.md</code> says: "Do <strong>not</strong> add a frontend framework". The reasons are practical:</p>
+      <ul>
+        <li><strong>Nothing to build.</strong> The files you edit are the files the browser runs. The server only has to send them (<code>express.static</code>), and so can any plain host.</li>
+        <li><strong>Nothing hidden.</strong> A learner can open the browser's developer tools, see the same code, and set a breakpoint in it.</li>
+        <li><strong>A small, stable surface.</strong> The page is a demo for one deadline. It is not a product that a team will grow for years.</li>
+      </ul>
+      <p>The price is that the page does by hand what a framework would do for it. You will see each of those jobs in this lesson: finding elements, building them, removing them, remembering state and re-drawing after it changes.</p>
+
+      <aside class="callout callout--why">
+        <p class="callout-title">Why it matters</p>
+        <p>You do not have to like this style to learn from it. Seeing the plain version makes every framework less magical: a "component" is code that builds some elements, "state" is a variable, and a "re-render" is code that clears a container and builds it again. This page does exactly those things, just without the vocabulary.</p>
+      </aside>
+
+      <h2 id="scripts">1. The page is a list of scripts, and the order is the design</h2>
+      <p>A script file here does not <code>import</code> anything. A browser can do that with modules, but these files are <em>classic scripts</em>: the page lists them in order, and each one runs once, from top to bottom, as it is loaded. If a file wants something from another file, that other file must have been loaded <em>earlier</em> and must have left it somewhere both can reach. The shared place is the one global object every page has: <code>window</code>.</p>
+      <p>Here is the end of <code>chat.html</code>, with the lines that show the idea:</p>
+      <pre class="code" data-lang="html" data-source="public/chat.html:234-258">&lt;script src="/js/common.js"&gt;&lt;/script&gt;
+&lt;script src="/js/dev-mode.js"&gt;&lt;/script&gt;
+&lt;script src="/js/demo-indicator.js"&gt;&lt;/script&gt;
+&lt;script src="/js/demo-util.js"&gt;&lt;/script&gt;
+&lt;script src="/js/demo-mode.js"&gt;&lt;/script&gt; @1
+// ...
+&lt;script src="/js/typing-util.js"&gt;&lt;/script&gt;
+&lt;script src="/js/reveal.js"&gt;&lt;/script&gt; @2
+// ...
+&lt;script src="/js/chip-modal.js"&gt;&lt;/script&gt;
+&lt;script src="/js/nofo-util.js"&gt;&lt;/script&gt; @3
+&lt;script src="/js/site-nav.js"&gt;&lt;/script&gt; @4
+&lt;script src="/js/nofo.js"&gt;&lt;/script&gt; @5</pre>
+      <ol class="code-notes">
+        <li><strong>Demo mode loads before anything that calls the server.</strong> It replaces <code>window.fetch</code> (see the last section), so every later script that calls <code>fetch</code> gets the replacement without knowing. If it loaded after them, they would already be using the real one.</li>
+        <li><strong><code>reveal.js</code> needs <code>typing-util.js</code>, so it comes second.</strong> It looks for <code>window.TypingUtil</code> when it is asked to play, and quietly does nothing if it is missing.</li>
+        <li><strong>The helpers for the Assess panel come before the panel.</strong> <code>nofo-util.js</code> has the plain functions (labels, formatting, trimming the conversation) and nothing touching the page.</li>
+        <li><strong><code>site-nav.js</code> must come before <code>nofo.js</code>.</strong> <code>nofo.js</code> announces which tab is open as it starts, and the menu has to be listening already.</li>
+        <li><strong>The big one comes last.</strong> <code>nofo.js</code> reads <code>window.NofoUtil</code> and <code>window.ProgressPanel</code> in its first lines, so everything it needs has to exist by now.</li>
+      </ol>
+      <p>That is the whole "module system": an ordered list, and a convention that a file <em>exposes one object on <code>window</code></em> with a name that says what it is (<code>window.NofoUtil</code>, <code>window.Reveal</code>, <code>window.ChipModal</code>). The order is checked by you, by reading. When it is wrong, the symptom is an error like <code>Cannot read properties of undefined</code> on the first line that uses the missing object.</p>
+      <p>Here are the main scripts and what each one needs from the ones before it:</p>
+      <table class="plain">
+        <thead><tr><th>File</th><th>What it does</th><th>Needs</th></tr></thead>
+        <tbody>
+          <tr><td><code>common.js</code></td><td>Older shared helpers such as <code>formatCurrency</code>, declared straight into the global space with no IIFE: the style the pattern below was made to avoid.</td><td>nothing</td></tr>
+          <tr><td><code>demo-util.js</code>, <code>demo-mode.js</code></td><td>Replace the network with a recorded run (see the last section).</td><td><code>DemoUtil</code> (before <code>demo-mode.js</code>)</td></tr>
+          <tr><td><code>discover-util.js</code>, <code>discover.js</code></td><td>The Find grants tab: ask, show the list, prepare.</td><td><code>DiscoverUtil</code></td></tr>
+          <tr><td><code>progress-panel.js</code></td><td>The step list that fills in while a request streams.</td><td><code>DiscoverUtil</code> (it borrows its NDJSON reader)</td></tr>
+          <tr><td><code>typing-util.js</code>, <code>reveal.js</code></td><td>The "being typed" effect.</td><td><code>TypingUtil</code> (before <code>reveal.js</code>)</td></tr>
+          <tr><td><code>drawer-kit.js</code> and the trays</td><td>The slide-out Samples, Answers, Dev and Settings panels.</td><td><code>DrawerKit</code></td></tr>
+          <tr><td><code>chip-modal.js</code></td><td>The pop-up that shows a full fact or answer.</td><td>nothing</td></tr>
+          <tr><td><code>nofo-util.js</code>, <code>nofo.js</code></td><td>The Assess tab.</td><td><code>NofoUtil</code>, <code>ProgressPanel</code></td></tr>
+        </tbody>
+      </table>
+
+      <details class="deep-dive">
+        <summary>Deep dive: why not ES modules in the browser?</summary>
+        <p>The server code uses ES modules (<code>import</code> and <code>export</code>), and browsers can too: <code>&lt;script type="module"&gt;</code>. Using them here would be reasonable. The page was written without them, and the tests for these files load them as plain scripts, which is how a classic script is meant to be loaded. So the project keeps one simple rule for the browser: <em>classic scripts, one global object per file</em>. If you ever change it, change it for every file at once, not one by one.</p>
+      </details>
+
+      <h2 id="iife">2. Each file hides its own variables in an IIFE</h2>
+      <p>All classic scripts share one global space. If every file declared <code>var state</code> or <code>function el()</code> at the top, they would overwrite each other. The fix is old and simple: wrap the whole file in a function and call it straight away. That is an <button class="term" data-term="iife">IIFE</button> (immediately invoked function expression). Anything declared inside stays private to the file. Only what the file deliberately puts on <code>window</code> is shared.</p>
+      <p>The top of <code>nofo.js</code> shows the pattern, and also the page's state, which the next section explains:</p>
+      <pre class="code" data-lang="js" data-source="public/js/nofo.js:10-34">(function () { // @1
+  'use strict'; // @2
+
+  var U = window.NofoUtil; // @3
+  var P = window.ProgressPanel;
+  var API = '/api/nofo';
+  var MAX_SENT_MESSAGES = 12;
+
+  var state = { // @4
+    opportunities: [],
+    opportunityId: null,
+    messages: [], // { role, content } // @5
+    windowStart: 0, // messages before this index are not sent (after a fact was removed)
+    facts: {},
+    skipFacts: [], // facts the applicant said they do not know yet: no question is asked about them
+    answers: {}, // yes/no answers to detail questions (questions made from the notice's requirements), by requirement id
+    askedDetails: [], // the detail questions shown with the last result: { id, covers, question }
+    skipDetails: [], // detail questions the applicant said they do not know yet
+    lastStatuses: {}, // each finding's status at the last result, sent back so the next message can say what changed // @6
+    questionRound: 0, // how many rounds of questions the applicant has been asked (the app asks at most three)
+    answersOpen: null, // whether the answers section is open (null = decide by how many there are)
+    undoAnswers: null, // the answers cleared by "Clear all answers", so they can be restored
+    result: null,
+    busy: false // @7
+  };</pre>
+      <ol class="code-notes">
+        <li><strong>The function opens here</strong> and closes on the last line of the file with <code>})();</code>. Everything between is private, including the helper named <code>el</code>, which three other files also have their own copy of.</li>
+        <li><strong>Strict mode</strong> turns some silent mistakes (such as using a variable that was never declared) into errors.</li>
+        <li><strong>The only imports are reads from <code>window</code>.</strong> Copying them into short local names at the top also makes it obvious, at a glance, what the file depends on.</li>
+        <li><strong>One <code>state</code> object</strong> holds everything the panel remembers, in one place.</li>
+        <li>The <strong>conversation</strong>, as <code>{ role, content }</code> pairs.</li>
+        <li>The <strong>status of each finding at the last result</strong>, so the next message can be told what changed.</li>
+        <li>A <strong>busy flag</strong>, so a second message cannot start while the first is still being answered.</li>
+      </ol>
+      <p>Files with logic worth testing use a slightly different ending. Look at <code>nofo-util.js</code>:</p>
+      <pre class="code" data-lang="js" data-source="public/js/nofo-util.js:6-184">(function (root) { // @1
+  'use strict';
+// ...
+  root.NofoUtil = api; // @2
+})(typeof window !== 'undefined' ? window : globalThis); // @3</pre>
+      <ol class="code-notes">
+        <li>The function takes <strong>a parameter named <code>root</code></strong> instead of using <code>window</code> directly.</li>
+        <li>It puts its public object on <code>root</code>.</li>
+        <li>The call passes <code>window</code> in a browser, and <code>globalThis</code> anywhere else. A test can load the file in Node with a fake <code>window</code> and use the real code. This is the reason these "util" files must never touch the page: they have to run where there is no page.</li>
+      </ol>
+      <p>That gives the page a clean split that you will see over and over: <strong>"util" files are pure functions</strong> (data in, data out, easy to test), and the other files build elements and add listeners (hard to test, so kept thin).</p>
+
+      <h2 id="state">3. State lives in the page, and the server has none</h2>
+      <p>Look back at the <code>state</code> object above. It holds the whole Assess conversation: every message, the facts the applicant stated, their answers, which questions are still open. The server stores none of it, as the Assess lesson explained, so the page is the only place it exists. Close the tab, and it is gone.</p>
+      <p>There is no automatic link between this object and the screen. Change <code>state.facts</code> and nothing on screen moves. The code that changes the state is the same code that draws: it updates the object, then calls a function such as <code>renderResults(data)</code> that clears a container and builds its contents again. You have to remember to do both, and that is the biggest source of bugs in this style. The cure is to keep those two moves close together, in one function, as <code>runTurn</code> does below.</p>
+      <p>Open <button class="shape" data-shape="page-state">an example of the state in the middle of a conversation</button> to see what each field holds and who wrote it.</p>
+      <aside class="callout callout--warn">
+        <p class="callout-title">Common mistake</p>
+        <p>Because the page owns the state, a person can change it in the developer tools. The server must never assume what comes back is honest. That is why every fact in the request is checked again against the applicant's own words on the server. A page that is "just a client" is outside your trust boundary however it was written.</p>
+      </aside>
+
+      <h2 id="dom">4. Building the page safely</h2>
+      <p>Without a framework, you create elements yourself. The page has four tiny helpers for it, all at the top of <code>nofo.js</code>:</p>
+      <pre class="code" data-lang="js" data-source="public/js/nofo.js:43-56">function el(tag, className, text) {
+  var node = document.createElement(tag); // @1
+  if (className) node.className = className;
+  if (text !== undefined &amp;&amp; text !== null) node.textContent = text; // @2
+  return node;
+}
+
+function append(parent) {
+  for (var i = 1; i &lt; arguments.length; i++) {
+    var child = arguments[i];
+    if (child) parent.appendChild(child); // @3
+  }
+  return parent;
+}</pre>
+      <ol class="code-notes">
+        <li><code>document.createElement</code> makes an element that is not on the page yet.</li>
+        <li><strong>This line is the page's most important safety rule.</strong> <code>textContent</code> sets the element's text and nothing else. If the text is <code>&lt;img src=x onerror=alert(1)&gt;</code>, the person sees exactly those characters.</li>
+        <li><code>append</code> takes any number of children and skips the missing ones (<code>null</code>), which lets code write <code>append(box, maybeNote)</code> without checking first.</li>
+      </ol>
+      <p>The alternative is <code>element.innerHTML = text</code>, which the browser parses as HTML. If any part of that text came from outside, an attacker can write a <code>&lt;script&gt;</code> or an element with an <code>onerror</code> handler in it, and it runs inside your page with the user's access. This attack is called <button class="term" data-term="xss">cross-site scripting (XSS)</button>. In GrantFlow, <em>everything</em> is outside text: what the person typed, what a notice said, what the grants API returned, and what the language model wrote. All of it goes through <code>textContent</code>. The learner pages follow the same rule, and a test fails if they use inline scripts or handlers.</p>
+      <p>You do not need to remember "which text is risky". The rule is simply: <strong>never build HTML from strings.</strong> Create elements, set <code>textContent</code>, append. The <code>role="alert"</code> on error messages, the <code>aria-busy</code> flags and the buttons that are real <code>&lt;button&gt;</code> elements come from the same habit of using the page's real structure rather than faking it.</p>
+      <aside class="callout callout--try">
+        <p class="callout-title">Try it</p>
+        <p>Open the chat page in your browser, open the developer tools console, and run this. It builds a message with a script-looking string and adds it to the page, the way the app would:</p>
+        <pre class="code" data-lang="js" data-illustrative>var p = document.createElement('p');
+p.textContent = '&lt;img src=x onerror="alert(1)"&gt;';
+document.body.appendChild(p);   // shows the text, nothing runs
+
+var q = document.createElement('p');
+q.innerHTML = '&lt;img src=x onerror="alert(1)"&gt;';
+document.body.appendChild(q);   // the alert fires: this is XSS</pre>
+        <p>Reload to remove them. (Some browsers type "allow pasting" first, as a protection against being tricked into running code.)</p>
+      </aside>
+
+      <h2 id="request">5. One helper for talking to the server</h2>
+      <p>Every plain (non-streaming) request on the Assess tab goes through one function. You have seen the server's side of the envelope; this is the page's side:</p>
+      <pre class="code" data-lang="js" data-source="public/js/nofo.js:74-94">async function request(path, options) {
+  var response;
+  try {
+    response = await fetch(API + path, options); // @1
+  } catch (e) {
+    throw new Error('Could not reach the server. Check your connection and try again.');
+  }
+  var body = null;
+  try {
+    body = await response.json(); // @2
+  } catch (e) {
+    body = null;
+  }
+  if (!response.ok || !body || !body.success) { // @3
+    var message = body &amp;&amp; body.error ? body.error : 'The request failed (HTTP ' + response.status + ').';
+    var err = new Error(message);
+    err.status = response.status;
+    throw err;
+  }
+  return body.data; // @4
+}</pre>
+      <ol class="code-notes">
+        <li><strong>A network failure becomes a friendly sentence.</strong> <code>fetch</code> only <em>throws</em> when nothing arrived at all (offline, blocked). A server error such as 500 does not throw. It is a normal response, which is why the next checks exist.</li>
+        <li><strong>Reading the body can fail too,</strong> for example when a proxy returns an HTML error page. That is caught, and treated as "no body".</li>
+        <li><strong>Three ways to fail in one test:</strong> a non-2xx status, no readable body, or a body whose <code>success</code> is not true. The message is the server's own safe <code>error</code> text when there is one.</li>
+        <li><strong>The caller only ever sees the data,</strong> not the envelope. It can <code>await request(...)</code> and use the result, or catch an <code>Error</code> whose <code>message</code> is ready to show.</li>
+      </ol>
+      <p>The result is that the rest of the page never handles status codes. It either gets data or catches an error with a readable message. The streaming version, <code>ProgressPanel.stream</code>, does the same for NDJSON; you saw it in the <a href="/learn/streaming.html">streaming lesson</a>.</p>
+
+      <h2 id="turn">6. One turn, from the Send button to the screen</h2>
+      <p>Now put the pieces together. The person types a message and presses Send. This is what the page does:</p>
+      <ol>
+        <li><span class="who who-you">You</span> <strong>submit the form.</strong> <code>onSubmit</code> stops the browser's normal form handling, trims the text, adds it to <code>state.messages</code> and to the screen, and starts a turn.</li>
+        <li><span class="who who-code">Page</span> <strong>Locks the form</strong> (<code>setBusy(true)</code>) and starts the progress panel, so nothing can be sent twice.</li>
+        <li><span class="who who-code">Page</span> <strong>Builds the request body from <code>state</code></strong> and sends it, streaming (<code>assess()</code>).</li>
+        <li><span class="who who-api">Server</span> <strong>Streams progress lines, then one result line.</strong> Each progress line updates the panel as it arrives.</li>
+        <li><span class="who who-code">Page</span> <strong>Stores what came back in <code>state</code></strong> (the facts, answers, statuses and the next questions), draws the results panel and the reply, and tells the rest of the page.</li>
+        <li><span class="who who-code">Page</span> <strong>Unlocks the form</strong>, whether it worked or not, and puts the cursor back in the box.</li>
+      </ol>
+      <p>First, step 3. Building the request is a series of "only if there is something to send" checks:</p>
+      <pre class="code" data-lang="js" data-source="public/js/nofo.js:177-200">async function assess(options) {
+  var readMessage = !options || options.readMessage !== false;
+  var sent = U.windowMessages(state.messages.slice(state.windowStart), MAX_SENT_MESSAGES); // @1
+  if (sent.length === 0) {
+    // Re-assessing after a removal: the request still needs one applicant message, which is not read.
+    var idx = lastUserMessageIndex();
+    if (idx &lt; 0) return null;
+    sent = [state.messages[idx]];
+  }
+  var body = { opportunityId: state.opportunityId, messages: sent }; // @2
+  if (Object.keys(state.facts).length &gt; 0) body.facts = state.facts; // @3
+  if (state.skipFacts.length &gt; 0) body.skipFacts = state.skipFacts.slice();
+  // The detail questions are carried like the facts: the answers so far, the ones just shown (so this message is read as
+  // their answer), and the ones set aside.
+  if (Object.keys(state.answers).length &gt; 0) body.answers = state.answers;
+  if (readMessage &amp;&amp; state.askedDetails.length &gt; 0) body.asked = state.askedDetails;
+  if (state.skipDetails.length &gt; 0) body.skipDetails = state.skipDetails.slice();
+  if (state.questionRound &gt; 0) body.round = state.questionRound;
+  if (readMessage &amp;&amp; Object.keys(state.lastStatuses).length &gt; 0) body.previous = state.lastStatuses; // @4
+  if (!readMessage) body.readMessage = false;
+  // The server reports each step as it really happens; fall back to a plain request if the panel is unavailable.
+  if (panel &amp;&amp; P) return P.stream(API + '/assess?stream=1', body, panel.push); // @5
+  return request('/assess', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); // @6
+}</pre>
+      <ol class="code-notes">
+        <li><strong>Only the newest messages are sent</strong> (twelve at most, and the first is always the applicant's, never the assistant's). The server needs enough to read the latest message in context, not the whole history.</li>
+        <li>The <strong>core of the body</strong> is the opportunity and the messages.</li>
+        <li><strong>Everything else is added only when it has content.</strong> A request with no facts yet is smaller, and the server treats a missing field as "none".</li>
+        <li><code>previous</code> carries <strong>the status of each finding from last time</strong>, so the server can say "this one changed". It is left out when the message is not being read.</li>
+        <li><strong>The streaming route is used when the panel exists.</strong> <code>progress-panel.js</code> reads the lines and calls <code>panel.push</code> for each progress line.</li>
+        <li><strong>A fallback</strong>: if the panel script is missing, it falls back to the plain request. The page degrades instead of breaking.</li>
+      </ol>
+      <p>Open <button class="shape" data-shape="assess-request">the request body</button> to see all the fields, with who fills each one. Now the turn itself, trimmed to the parts that carry the lesson:</p>
+      <pre class="code" data-lang="js" data-source="public/js/nofo.js:202-277">async function runTurn(options) {
+  if (state.busy || !state.opportunityId) return; // @1
+  if (!options || options.readMessage !== false) state.undoAnswers = null; // a new message ends the chance to undo a clear
+  setBusy(true); // @2
+// ...
+  try {
+    var data = await assess(options); // @3
+    if (panel) { panel.flush(); panel.stop(); } // @4
+    removePending();
+    if (!data) return;
+    state.facts = data.facts || {}; // @5
+// ...
+    state.result = data;
+    renderResults(data); // @6
+    announceResult(data); // @7
+    setComposerDone(!!data.questionRound &amp;&amp; data.questionRound.open === 0 &amp;&amp; (data.questions || []).length === 0);
+// ...
+  } catch (e) {
+    if (panel) panel.stop();
+    removePending();
+    addError(e.message || 'Something went wrong.'); // @8
+  } finally { // @9
+    if (panel) panel.stop();
+    if (pending &amp;&amp; pending.parentNode) pending.remove();
+    setBusy(false);
+    if (!els.input.disabled) els.input.focus(holdsScroll() ? { preventScroll: true } : undefined);
+  }</pre>
+      <ol class="code-notes">
+        <li><strong>A guard against doing it twice.</strong> If a turn is already running, or no opportunity is chosen, do nothing.</li>
+        <li>Lock the form. <code>setBusy</code> also marks the results area with <code>aria-busy</code>, so a screen reader knows the content is changing.</li>
+        <li><strong><code>await</code> waits here for the whole stream.</strong> The rest of the page keeps working while it does, because <code>await</code> does not block the browser, only this function.</li>
+        <li>The result has arrived: <strong>show any step that was being held back</strong> for its minimum visible time, then hide the panel.</li>
+        <li><strong>The server's answer replaces the page's copy of the facts.</strong> The page does not merge or edit them. The server is the one that read the message and checked the proof.</li>
+        <li><strong>Draw the results.</strong> This is the "re-render": it clears the results area and builds it again from <code>data</code>.</li>
+        <li><strong>Tell everyone else.</strong> The Answers tray listens for this event (next section).</li>
+        <li><strong>Any failure ends up here:</strong> a network error, a server error, a stream that ended without a result. The message shown is the safe one the error carries.</li>
+        <li><strong><code>finally</code> runs whatever happened,</strong> so the form can never stay locked. It is the browser version of the lock released in <code>finally</code> in the Prepare lesson.</li>
+      </ol>
+      <p>One detail in the middle of the real function that is easy to miss: the reply the person reads is built from the server's data with <code>el('p', null, paragraph)</code> for each paragraph, and under it the page adds a line saying whether the reply was <em>"Written by the language model … and checked by code"</em> or <em>"Written from a template"</em>. That label is chosen from <code>reply.source</code>, a value code set on the server. A model cannot make the label say something else.</p>
+
+      <details class="check">
+        <summary>Check your understanding: why does the page replace its facts with the ones the server returns, instead of adding the new ones to its own?</summary>
+        <p><em>Answer: the server read the message, checked each fact's quote against the applicant's words, and may have rejected or changed some. The server's list is the checked one. If the page merged, a fact the server rejected could survive in the page and be sent back next time.</em></p>
+      </details>
+
+      <h2 id="progress">7. The progress panel: showing real steps, readably</h2>
+      <p>The stream delivers progress lines as the server finishes each step. Some steps finish in a few milliseconds, and a list that flashes past is useless. <code>progress-panel.js</code> adds one small rule: a step that was shown as "running" stays visible for at least 300 milliseconds before it can show as "done".</p>
+      <pre class="code" data-lang="js" data-source="public/js/progress-panel.js:77-100">function push(event) {
+  var id = event.id;
+  if (event.status === 'running') {
+    clearTimeout(timers[id]);
+    delete timers[id];
+    delete pending[id];
+    shownAt[id] = Date.now(); // @1
+    show(event);
+    return;
+  }
+  var wait = shownAt[id] ? MIN_VISIBLE_MS - (Date.now() - shownAt[id]) : 0; // @2
+  if (wait &lt;= 0) {
+    show(event);
+    return;
+  }
+  pending[id] = event; // @3
+  clearTimeout(timers[id]);
+  timers[id] = setTimeout(function () { // @4
+    var held = pending[id];
+    delete pending[id];
+    delete timers[id];
+    if (held) show(held);
+  }, wait);
+}</pre>
+      <ol class="code-notes">
+        <li>When a step <strong>starts</strong>, it is shown at once and the time is noted.</li>
+        <li>When it <strong>finishes</strong>, work out how much of the 300 ms is left. If none, show it now.</li>
+        <li>Otherwise <strong>hold the finished event</strong> aside, keyed by step id.</li>
+        <li>A timer shows the held event when the time is up. There is no queue, so one slow step never delays another, and the final result is never delayed by the display.</li>
+      </ol>
+      <p>This is a good example of a pattern you will meet in all UI code: <strong>the data arrives when it arrives, and the display is paced separately</strong>. The panel does not invent anything. It only decides <em>when</em> to show what the server really reported. The header of the file says so: "Nothing here guesses at progress."</p>
+
+      <h2 id="events">8. Scripts that do not know each other: custom events</h2>
+      <p>When a turn ends, the Answers tray must update its suggestions. But <code>nofo.js</code> does not know the tray exists, and the tray does not call <code>nofo.js</code>. They share no function. They share an <em>event</em>. The page has a general mechanism for this: any code can announce an event on <code>document</code> and any other code can listen for it.</p>
+      <pre class="code" data-lang="js" data-source="public/js/nofo.js:163-165">function announceResult(data) {
+  document.dispatchEvent(new CustomEvent('assessresult', { detail: data ? { questions: data.questions || [], detailQuestions: data.openDetails || [], facts: data.facts || {}, suggestedReply: data.suggestedReply || null } : null })); // @1
+}</pre>
+      <ol class="code-notes">
+        <li>A <button class="term" data-term="custom-event">custom event</button> named <code>assessresult</code>. The <code>detail</code> is a small summary: the questions, the facts and a suggested reply. It is not the whole result, so the listener gets only what it needs.</li>
+      </ol>
+      <pre class="code" data-lang="js" data-source="public/js/answers-drawer.js:145-148">document.addEventListener('assessresult', function (event) { // @1
+  latest.nofo = event.detail || null;
+  if (current === 'nofo') show(latest.nofo);
+});</pre>
+      <ol class="code-notes">
+        <li>Another file, loaded earlier, listens. It stores the latest announcement and shows it if its tab is the open one. If <code>nofo.js</code> were removed, the tray would simply never hear anything. If the tray were removed, nothing in <code>nofo.js</code> would notice.</li>
+      </ol>
+      <p>Three events carry most of the page's coordination: <code>chatmodechange</code> (the person switched between Find grants and Assess), <code>assessresult</code> and <code>findquestions</code> (a tab announces its questions), and <code>demomodechange</code> (demo mode was reset). This is the same idea as a message bus, in about three lines. It keeps the files independent. The cost is that the connection is invisible in the code: to find who listens, you search for the event's name.</p>
+
+      <h2 id="typing">9. The "being typed" effect</h2>
+      <p>When the reply arrives, it does not just appear. The text is revealed as if typed, then the results panel under it. This is cosmetic, and the code treats it as something that must never get in the way. It has two parts.</p>
+      <p><strong>When does each character show?</strong> That is <code>typing-util.js</code>, a pure file (see the <code>root</code> pattern above). Given the text, it returns a list: one delay per character. The delays are uneven on purpose (faster runs and slower runs, a pause at punctuation), and they are squeezed so the total never passes a cap:</p>
+      <pre class="code" data-lang="js" data-source="public/js/typing-util.js:72-79">var total = delays.reduce(function (a, b) { return a + b; }, 0);
+if (total &gt; cap) { // @1
+  var scale = cap / total;
+  delays = delays.map(function (d) { return d * scale; });
+}
+// Hundredths of a millisecond, rounded down: whole milliseconds would round a fast long text's 0.7 ms delays up and break
+// the cap, and rounding to the nearest hundredth could still add a fraction of a millisecond over it.
+return delays.map(function (d) { return Math.max(0.01, Math.floor(d * 100) / 100); }); // @2</pre>
+      <ol class="code-notes">
+        <li><strong>The cap.</strong> If the natural total is over the limit (1.5 seconds), every delay is scaled by the same factor. A long text types faster, not longer. The reader never waits more than a moment, however much the model wrote.</li>
+        <li>The delays are rounded down to hundredths of a millisecond so that rounding can never push the total past the cap. A comment in the snippet explains the trap this avoids, which is the sort of detail a test (<code>typing-util.test.ts</code>) is there to hold.</li>
+      </ol>
+      <p><strong>How is it shown?</strong> That is <code>reveal.js</code>. Its approach is unusual and worth understanding, because it never builds any markup. It takes the element that was <em>already built</em> (safely, with <code>textContent</code>), reads the text of each text node once, empties them, and puts the text back a few characters at a time. The element grows as the text returns. Buttons and other controls are hidden until the typing reaches them, then shown whole.</p>
+      <pre class="code" data-lang="js" data-source="public/js/reveal.js:139-190">function play(list) {
+  if (active) active.finish(); // @1
+  if (!root.TypingUtil || reducedMotion() || !Array.isArray(list)) return; // @2
+  // Read everything first (one layout), then change anything.
+  var segments = list.map(prepareSegment).filter(Boolean);
+  if (segments.length === 0) return;
+  segments.forEach(hideAndEmpty);
+  segments.forEach(function (segment) { paint(segment, 0); });
+// ...
+root.Reveal = { // @3
+  play: play,
+  MESSAGE_MS: 1500, // the conversation message
+  PANEL_MS: 1500    // the panel under it; together 3 seconds at most
+};</pre>
+      <ol class="code-notes">
+        <li><strong>A new reveal finishes the one still running first,</strong> so two never fight over the same elements.</li>
+        <li><strong>Reduced motion means no effect at all.</strong> A person who has asked their system for less animation, or a page where the typing script did not load, simply sees the finished text at once.</li>
+        <li>The public object has just <code>play</code> and two time budgets, one for the message and one for the panel under it. Together they are three seconds at most.</li>
+      </ol>
+      <p>The safety properties are listed in the file's header comment: nothing here builds markup; text goes back with <code>nodeValue</code>; <code>&lt;pre&gt;</code> blocks and collapsed sections cost no time; roots removed from the page end it quietly; and the live region is marked <code>aria-busy</code> while it plays, so a screen reader reads the finished text instead of every character.</p>
+      <aside class="callout callout--why">
+        <p class="callout-title">Why it matters</p>
+        <p>The effect shows a design habit worth copying: <em>decoration must fail soft.</em> Every way this can go wrong (no script, reduced motion, an element removed mid-way) ends with the plain, finished page, never a broken one.</p>
+      </aside>
+
+      <h2 id="dialogs">10. Pop-up boxes with the browser's own dialog</h2>
+      <p>Long text in a card is cut short, and clicking it opens the full text in a pop-up. (The pop-ups in these lessons use the same approach.) A few years ago that meant a library or hundreds of lines of code for the dark backdrop, keeping focus inside, closing on Escape and restoring focus afterwards. Today the browser has an element for it, <code>&lt;dialog&gt;</code>, and <code>showModal()</code> does all of that:</p>
+      <pre class="code" data-lang="js" data-source="public/js/chip-modal.js:32-61">function ensureDialog() {
+  if (dialog) return dialog;
+  dialog = el('dialog', 'chip-modal');
+  var head = el('div', 'chip-modal-head');
+  fields = { label: el('h2', 'chip-modal-label'), value: el('p', 'chip-modal-value'), quote: el('p', 'chip-modal-quote') };
+  fields.label.id = 'chipModalTitle';
+  dialog.setAttribute('aria-labelledby', fields.label.id); // @1
+  var close = el('button', 'chip-modal-close', 'Close');
+  close.type = 'button';
+  close.addEventListener('click', function () { dialog.close(); });
+  head.appendChild(fields.label);
+  head.appendChild(close);
+  dialog.appendChild(head);
+  dialog.appendChild(fields.value);
+  dialog.appendChild(fields.quote);
+  // A click on the backdrop lands on the dialog element itself (its content fills the box, so inside clicks do not).
+  dialog.addEventListener('click', function (event) { if (event.target === dialog) dialog.close(); }); // @2
+  document.body.appendChild(dialog);
+  return dialog;
+}
+
+function open(data) {
+  var d = ensureDialog();
+  fields.label.textContent = data.label || ''; // @3
+  fields.value.textContent = data.value || '';
+  fields.quote.textContent = data.quote ? 'You said: “' + data.quote + '”' : '';
+  fields.quote.hidden = !data.quote;
+  if (typeof d.showModal === 'function') d.showModal(); // @4
+  else d.setAttribute('open', '');
+}</pre>
+      <ol class="code-notes">
+        <li><strong>The dialog is named by its heading</strong> (<code>aria-labelledby</code>), so a screen reader announces what it is.</li>
+        <li><strong>Clicking the backdrop closes it.</strong> The backdrop is part of the dialog element, so a click on it has the dialog itself as its target. A click on the content has a child as its target, so it does not close.</li>
+        <li>The content is set with <strong><code>textContent</code></strong>, the same rule as everywhere else.</li>
+        <li><code>showModal()</code> makes the rest of the page inert, traps keyboard focus, adds the backdrop, closes on Escape and returns focus to the button that opened it. The <code>else</code> line is the fallback for a browser without it.</li>
+      </ol>
+      <p>The dialog is made once and reused: <code>ensureDialog</code> creates it the first time and later calls just change its text. This is also the first place you see the browser's <button class="term" data-term="dialog-element">dialog element</button> do the hard work. When the platform gives you a feature, use it, because it is already accessible and already tested.</p>
+
+      <h2 id="demo">11. Demo mode: replacing the network without touching the page</h2>
+      <p>The app needs API keys, takes tens of seconds per turn and costs money. For a presentation that is a bad combination. So the page has a <strong>demo mode</strong>: it replays a recording of a real run. The clever part is how little the rest of the page knows about it. Nothing in <code>nofo.js</code> or <code>discover.js</code> is changed. Demo mode replaces <code>window.fetch</code>:</p>
+      <pre class="code" data-lang="js" data-source="public/js/demo-mode.js:247-253">if (realFetch &amp;&amp; (on || recording)) { // @1
+  window.fetch = function (input, init) { // @2
+    var info = parse(input); // @3
+    if (!info) return realFetch(input, init);
+    return recording ? record(input, init, info) : replay(input, init, info); // @4
+  };
+}</pre>
+      <ol class="code-notes">
+        <li><strong>Only when a mode is on.</strong> Otherwise the real <code>fetch</code> is left alone, and demo mode costs nothing.</li>
+        <li>This assigns a new function to <code>window.fetch</code>, which is a form of what is called <em>monkey patching</em>. Every script that loaded after this one, and calls <code>fetch</code>, now calls this.</li>
+        <li><strong>Anything that is not under <code>/api/nofo</code> goes to the real <code>fetch</code>,</strong> so images, styles and the demo file itself work normally.</li>
+        <li>An API call is either replayed or (while recording) passed through and captured. <strong>A replayed answer is never sent on to a real API.</strong></li>
+      </ol>
+      <p>A replay re-creates what the server does, including the streaming. The recording stores each line of a real stream with the time it arrived, and the replay writes the lines back, with the same gaps (capped, so a long wait is not repeated in full):</p>
+      <pre class="code" data-lang="js" data-source="public/js/demo-mode.js:124-148">function replayTurn(kind, wantsStream) {
+  return loadRecording().then(function (rec) {
+    var turn = U.pickTurn(rec[kind], calls[kind]); // @1
+    if (!turn) return refuse('Demo mode has no recorded ' + kind + ' step.', 'DEMO_MISSING');
+    calls[kind] += 1;
+    if (!wantsStream) return json(200, { success: true, data: lastResult(turn) });
+    var schedule = U.scheduleLines(turn.lines, GAP_CAP_MS, speed, TURN_BUDGET_MS); // @2
+    var encoder = new TextEncoder();
+    var cancelled = false;
+    var body = new ReadableStream({ // @3
+      start: function (controller) {
+        (async function () {
+          for (var i = 0; i &lt; schedule.length &amp;&amp; !cancelled; i++) {
+            if (schedule[i].delay &gt; 0) await sleep(schedule[i].delay);
+            if (cancelled) return;
+            controller.enqueue(encoder.encode(U.toNdjson(schedule[i].line))); // @4
+          }
+          if (!cancelled) controller.close();
+        })().catch(function (e) { try { controller.error(e); } catch (ignored) { /* already closed */ } });
+      },
+      cancel: function () { cancelled = true; }
+    });
+    return new Response(body, { status: 200, headers: { 'Content-Type': 'application/x-ndjson' } }); // @5
+  });
+}</pre>
+      <ol class="code-notes">
+        <li><strong>Pick the Nth recorded turn</strong> for the Nth call, so the first message gets the first recorded answer, the second gets the second, and so on.</li>
+        <li><strong>Turn the recorded times into delays,</strong> capped and scaled so a whole turn takes about 1.8 seconds, however long the real one took.</li>
+        <li>A <code>ReadableStream</code> is the same kind of object <code>fetch</code> gives back, so <code>ProgressPanel.stream</code> reads it with the code you saw in the streaming lesson, unaware that no server is involved.</li>
+        <li>Each recorded line is written out as one NDJSON line (JSON and a newline), the format the real server uses.</li>
+        <li>The reply looks like a real one: status 200 and the <code>application/x-ndjson</code> content type, which <code>stream()</code> checks for.</li>
+      </ol>
+      <p>Open <button class="shape" data-shape="demo-recording">the recording format</button> to see what is stored. Two rules keep this honest, and both are visible in the code: a replay is <strong>never presented as live</strong> (a small badge says "Demo mode: recorded run, not live"), and a request with no recording is <strong>refused</strong> with a clear message instead of being sent to a real API.</p>
+      <aside class="callout callout--why">
+        <p class="callout-title">Why it matters</p>
+        <p>This is the same idea as the <code>fetchImpl</code> parameter you saw in <a href="/learn/calling-an-api.html#testing">Calling an API</a>: a fake <code>fetch</code> for tests, a recording for a presentation. If the code that talks to the outside world is behind one small door, you can swap what is behind the door. The page is written to call <code>fetch</code> and read a stream; where the stream comes from is somebody else's business.</p>
+      </aside>
+
+      <details class="deep-dive">
+        <summary>Deep dive: a file that cannot be edited with ordinary tools</summary>
+        <p><code>CLAUDE.md</code> has an odd rule: <code>public/js/common.js</code> contains NUL bytes (bytes with the value zero) and cannot be edited with the usual file tools, so new front-end code goes into new files. It is a reminder that a "text file" is a convention, and tools differ in what they accept. The sensible response, and the one the project follows, is to leave the file alone and write new code beside it. That is also why this page has so many small files instead of a few large ones.</p>
+      </details>
+      <details class="deep-dive">
+        <summary>Deep dive: what a framework would give, and what it would cost</summary>
+        <p>A framework would replace <code>renderResults</code>-style code with a description of what the screen should look like for a given state, and it would redraw only what changed. It would give you components, a clear data flow and a big ecosystem. It would also add a build step, a few hundred kilobytes, and a way of thinking that every contributor must learn. For a page of this size and lifetime, the project judged that the plain approach is easier to follow and easier to hand over. If the page grew to many screens, that judgement should be made again.</p>
+      </details>
+
+      <details class="check">
+        <summary>Check your understanding: what would break if <code>demo-mode.js</code> were loaded after <code>nofo.js</code>?</summary>
+        <p><em>Answer: demo mode starts by keeping a copy of the real <code>fetch</code> and then replaces it. Any script that ran earlier and made a request, or kept its own copy of <code>window.fetch</code>, would still use the real one, so a "demo" run could call the real API (or fail for lack of a key). Loading it first removes the question: by the time any other script runs, <code>fetch</code> is already the replacement.</em></p>
+      </details>
+      <details class="check">
+        <summary>Check your understanding: why does a "util" file take <code>root</code> as a parameter instead of using <code>window</code>?</summary>
+        <p><em>Answer: so a test can load the file in Node, where there is no <code>window</code>, by passing a fake object. A file that touches the page could not run there.</em></p>
+      </details>
+      <details class="check">
+        <summary>Check your understanding: the server sends a fact whose value is <code>&lt;b&gt;big&lt;/b&gt;</code>. What does the person see, and why?</summary>
+        <p><em>Answer: the literal characters &lt;b&gt;big&lt;/b&gt;. The page sets it with <code>textContent</code>, so the browser never parses it as HTML.</em></p>
+      </details>
+
+      <h2 id="recap">Recap: data in, data out</h2>
+      <table class="plain">
+        <thead><tr><th></th><th>What</th></tr></thead>
+        <tbody>
+          <tr><td>In</td><td>What the person types; the server's streamed lines and result; the <code>state</code> the page carries (<button class="shape" data-shape="page-state">an example</button>); in demo mode, a <button class="shape" data-shape="demo-recording">recording</button>.</td></tr>
+          <tr><td>Steps</td><td>Lock the form, build the request from the state, stream, store the answer in the state, redraw, announce, unlock.</td></tr>
+          <tr><td>Out</td><td>Elements built with <code>textContent</code>, a reply labelled as model-written or template-written, a progress list, and events for the other scripts.</td></tr>
+          <tr><td>Rules</td><td>Never build HTML from strings. The server's answer replaces the page's copy. Always unlock in <code>finally</code>. Decoration fails soft. Patch the global before anyone uses it.</td></tr>
+        </tbody>
+      </table>
+      <p>Where to look in the code: <code>public/chat.html</code> (the script list), <code>public/js/nofo.js</code> (the Assess tab), <code>progress-panel.js</code>, <code>reveal.js</code> and <code>typing-util.js</code>, <code>chip-modal.js</code>, <code>drawer-kit.js</code> (the slide-out trays), and <code>demo-util.js</code> with <code>demo-mode.js</code>. The tests for the pure files are <code>nofo-util.test.ts</code>, <code>typing-util.test.ts</code>, <code>reveal.test.ts</code> and <code>demo-util.test.ts</code> in <code>src/web/</code>. The page deliberately keeps its logic in those pure files, so almost everything that can go wrong can be tested without opening a browser.</p>
+    </main>
+  </div>
+  <script src="/vendor/highlightjs/highlight.min.js"></script>
+  <script src="/learn/learn-util.js"></script>
+  <script src="/learn/learn-pages.js"></script>
+  <script src="/learn/glossary-data.js"></script>
+  <script src="/learn/learn-shapes.js"></script>
+  <script src="/learn/learn.js"></script>
+  <script src="/js/floating-menu.js"></script>
+</body>
+</html>

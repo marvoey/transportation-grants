@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+  <link rel="icon" href="/favicon.ico?v=2" sizes="any">
+  <title>Calling an API · Learn how GrantFlow works</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/theme-afs.css">
+  <link rel="stylesheet" href="/css/floating-menu.css">
+  <link rel="stylesheet" href="/css/learn.css">
+</head>
+<body data-page="calling-an-api">
+  <a class="skip-link" href="#content">Skip to the lesson</a>
+  <header class="learn-header" id="learnHeader"></header>
+  <div class="learn-layout">
+    <nav class="learn-sidebar" id="learnSidebar" aria-label="Lessons"></nav>
+    <main class="learn-article" id="content" tabindex="-1">
+      <noscript><p class="callout callout--warn">These lessons use JavaScript for the pop-up boxes, the code highlighting and the menu. Without it you can still read the text, but the pop-ups will not open. <a href="/learn/">Start page</a>.</p></noscript>
+
+      <p class="lesson-meta" data-lesson-meta></p>
+      <h1>Calling an API</h1>
+      <p class="lesson-lead">GrantFlow gets its list of funding opportunities from another company's server. Making that request is one line of code. Making it <em>safely and reliably</em> is the rest of this lesson.</p>
+
+      <aside class="callout callout--goal">
+        <p class="callout-title">In this lesson</p>
+        <ul>
+          <li>What a request and an answer look like, and why <code>fetch</code> does not throw on a 404.</li>
+          <li>How to keep a secret key from ever leaking.</li>
+          <li>Timeouts, retries with backoff, and why redirects are switched off.</li>
+          <li>How to treat the answer as untrusted data and check its shape.</li>
+          <li>How the same ideas apply to the language model's API, and how all of this is tested without the internet.</li>
+        </ul>
+        <p>Prerequisite: <a href="/learn/data-flow.html">The journey of a request</a> (you will see where this fits in the big picture).</p>
+      </aside>
+
+      <h2 id="basics">What is a request?</h2>
+      <p>An <button class="term" data-term="api">API</button> call is a conversation in two messages. Your program sends a <strong>request</strong>: which address, which method (<code>GET</code> to read something, <code>POST</code> to send data), some <button class="term" data-term="header">headers</button> and sometimes a body. The server sends back an <strong>answer</strong>: a <button class="term" data-term="status-code">status code</button> that says how it went, headers, and usually a body of <button class="term" data-term="json">JSON</button>.</p>
+      <p>In JavaScript the built-in tool for this is <button class="term" data-term="fetch">fetch</button>. Here is the smallest useful pattern:</p>
+      <pre class="code" data-lang="js" data-illustrative>const response = await fetch('https://api.example.com/items'); // @1
+if (!response.ok) { // @2
+  throw new Error('The request failed with status ' + response.status);
+}
+const data = await response.json(); // @3</pre>
+      <ol class="code-notes">
+        <li><strong>Sending the request.</strong> <code>await</code> pauses this function until the answer's headers arrive. If the network is down, this line throws.</li>
+        <li><strong>Checking the status.</strong> <code>response.ok</code> is true for status 200 to 299. If you skip this check, a 404 or a 500 looks like success.</li>
+        <li><strong>Reading the body.</strong> <code>response.json()</code> reads the body and parses it. It throws if the body is not valid JSON, and it gives you a value of unknown shape: nothing yet guarantees what is inside.</li>
+      </ol>
+      <aside class="callout callout--warn">
+        <p class="callout-title">Common mistake</p>
+        <p><code>fetch</code> only throws when the request could not be made at all (no network, a timeout). A <code>404 Not Found</code> or <code>500 Server Error</code> is a <em>successful fetch</em> that returned an unhappy answer. Always look at <code>response.ok</code> or <code>response.status</code>.</p>
+      </aside>
+
+      <h2 id="client">Why the app has its own API client</h2>
+      <p>You could write <code>fetch</code> calls wherever you need data. GrantFlow does not: every call to Simpler.Grants.gov goes through one class, <code>SimplerGrantsClient</code> in <code>src/nofo/simpler/client.ts</code>. The reason is that every call must follow the same safety rules, and rules that live in one place cannot be forgotten in another.</p>
+      <p>The class checks its settings when it is created, so a mistake shows up at once instead of in the middle of a request:</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/simpler/client.ts:63-81">constructor(options: SimplerClientOptions) {
+  if (!options.apiKey) { // @1
+    throw new SimplerApiError(
+      'config',
+      'SIMPLER_GRANTS_API_KEY is not set. Create a key at https://simpler.grants.gov/developers and add it to your local .env file.'
+    );
+  }
+  // ...
+  if (base.protocol !== 'https:') { // @2
+    throw new SimplerApiError('config', 'SIMPLER_GRANTS_BASE_URL must use https.');
+  }
+  if (base.username || base.password) { // @3
+    throw new SimplerApiError('config', 'SIMPLER_GRANTS_BASE_URL must not contain credentials.');
+  }</pre>
+      <ol class="code-notes">
+        <li><strong>No key, no client.</strong> The key comes from the environment (the local <code>.env</code> file). If it is missing the constructor refuses to build, and the error message tells the developer exactly what to do.</li>
+        <li><strong>HTTPS only.</strong> An <code>http://</code> address would send the key across the network in readable form, so it is refused.</li>
+        <li><strong>No passwords inside the address.</strong> An address such as <code>https://user:pass@host</code> is another way secrets leak into logs, so it is refused too.</li>
+      </ol>
+
+      <h2 id="keys">Keeping the key safe</h2>
+      <p>An <button class="term" data-term="api-key">API key</button> is a password for a program. Anyone who has it can make calls as you, and spend your quota. GrantFlow's rules for it are strict, and they are all visible in one method:</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/simpler/client.ts:116-135">private async request(method: 'GET' | 'POST', path: string, body?: unknown): Promise&lt;{ json: unknown; sha256: string }&gt; {
+  const url = new URL(path, this.baseUrl); // @1
+  if (url.host !== this.baseUrl.host || url.protocol !== 'https:') { // @2
+    // Defense in depth: callers only build paths from validated IDs.
+    throw new SimplerApiError('bad_request', 'Refusing to send credentials to a different host.');
+  }
+
+  for (let attempt = 0; ; attempt++) {
+    let response: Response;
+    try {
+      response = await this.fetchImpl(url, { // @3
+        method,
+        headers:
+          body === undefined
+            ? { 'X-API-Key': this.apiKey, Accept: 'application/json' } // @4
+            : { 'X-API-Key': this.apiKey, Accept: 'application/json', 'Content-Type': 'application/json' },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        redirect: 'manual', // @5
+        signal: AbortSignal.timeout(this.timeoutMs), // @6
+      });</pre>
+      <ol class="code-notes">
+        <li><strong>The address is built from a base address and a path.</strong> <code>new URL(path, base)</code> resolves the path against the base. This matters for the next line.</li>
+        <li><strong>The host check.</strong> If someone ever passed a full address of another website as the "path", <code>new URL</code> would use it. This guard compares the final host with the configured one and refuses to go on, so the key can only ever travel to the API's own server.</li>
+        <li><strong>The request itself.</strong> <code>this.fetchImpl</code> is just <code>fetch</code> in production. It is a parameter so that tests can replace it (see the testing section below).</li>
+        <li><strong>The key is a header, not part of the address.</strong> Addresses end up in logs, browser history and error messages. Headers do not. The name <code>X-API-Key</code> is what this API expects.</li>
+        <li><strong>Redirects are switched off</strong> (explained below).</li>
+        <li><strong>A time limit</strong> (explained below).</li>
+      </ol>
+      <aside class="callout callout--why">
+        <p class="callout-title">Why it matters</p>
+        <p>The key lives in the server's <code>.env</code> file only. It is never in the web page's code, never in a URL, never written to the log, and never in an error message. Even the errors thrown by this class are written so that they cannot contain it. A test checks that: it sends a fake key and asserts that no error message contains it.</p>
+      </aside>
+      <details class="check">
+        <summary>Check your understanding: why not just put the key in the browser code and call the API from the page?</summary>
+        <p>Anything in a web page can be read by anyone who opens it. A key in the page is a public key. By calling the API from the server, the key stays on a machine only the team controls, and the server can also limit how often each visitor may trigger a call.</p>
+      </details>
+
+      <h2 id="timeouts">Timeouts: never wait forever</h2>
+      <p>If the other server stops answering, a program with no <button class="term" data-term="timeout">timeout</button> waits forever, and the person at the other end waits too. The client passes <code>AbortSignal.timeout(this.timeoutMs)</code> (30 seconds by default) as the request's <code>signal</code>. When the time is up, <code>fetch</code> throws a <code>TimeoutError</code>. Here is what the client does with that and other failures to connect:</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/simpler/client.ts:136-148">} catch (error) {
+  const timedOut = isAbortError(error); // @1
+  if (attempt &lt; this.maxRetries) { // @2
+    await this.sleep(this.backoffMs(attempt));
+    continue;
+  }
+  throw new SimplerApiError( // @3
+    timedOut ? 'timeout' : 'network',
+    timedOut
+      ? 'The request to Simpler.Grants.gov timed out.'
+      : 'Could not reach Simpler.Grants.gov (network error).'
+  );
+}</pre>
+      <ol class="code-notes">
+        <li><strong>Telling the two failures apart.</strong> A timeout and a network error are different problems, and the person reading the message deserves to know which one happened.</li>
+        <li><strong>Try again, up to a limit.</strong> These failures are often temporary. <code>maxRetries</code> is 3 by default, so the client makes at most 4 attempts. It waits between attempts (see the next section).</li>
+        <li><strong>Give up with a clear error.</strong> After the last attempt the client throws its own error type with a fixed, safe message.</li>
+      </ol>
+
+      <h2 id="redirects">Redirects: why they are switched off</h2>
+      <p>A <button class="term" data-term="redirect">redirect</button> is an answer saying "ask over there instead". Normally <code>fetch</code> follows it silently. For a request that carries a secret key that is dangerous: you did not choose the new address, so you do not know who will receive your headers. The client therefore sets <code>redirect: 'manual'</code> and treats any redirect as an error:</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/simpler/client.ts:150-155">const status = response.status;
+
+if (status &gt;= 300 &amp;&amp; status &lt; 400) { // @1
+  await discard(response); // @2
+  throw new SimplerApiError('bad_request', `Simpler.Grants.gov returned an unexpected redirect (HTTP ${status}).`, status);
+}</pre>
+      <ol class="code-notes">
+        <li><strong>3xx means redirect.</strong> With <code>redirect: 'manual'</code> the redirect answer is handed to your code instead of being followed.</li>
+        <li><strong>Throw the body away.</strong> An unread body can keep the connection busy, so the client reads and discards it before moving on.</li>
+      </ol>
+
+      <h2 id="retries">Retries with backoff</h2>
+      <p>Some failures are temporary: the server is busy (<code>429 Too Many Requests</code>), or it hiccupped (<code>5xx</code>). Trying again later often works. Others are permanent: a wrong key (<code>401</code>) or a missing page (<code>404</code>) will fail the same way every time, so retrying only wastes time. The client decides by status code:</p>
+      <table class="plain">
+        <thead><tr><th>Answer</th><th>What the client does</th></tr></thead>
+        <tbody>
+          <tr><td>2xx</td><td>Read the body and check it (next section).</td></tr>
+          <tr><td>3xx redirect</td><td>Error at once, no retry.</td></tr>
+          <tr><td>429 or 5xx</td><td>Wait, then retry, up to the limit; then an error of kind <code>rate_limited</code> or <code>server</code>.</td></tr>
+          <tr><td>401, 403</td><td>Error <code>auth</code>: "check your key". No retry.</td></tr>
+          <tr><td>404</td><td>Error <code>not_found</code>. No retry.</td></tr>
+          <tr><td>Other 4xx</td><td>Error <code>bad_request</code>. No retry.</td></tr>
+          <tr><td>No answer (network, timeout)</td><td>Wait, then retry, up to the limit.</td></tr>
+        </tbody>
+      </table>
+      <pre class="code" data-lang="ts" data-source="src/nofo/simpler/client.ts:157-171">if (status === 429 || status &gt;= 500) { // @1
+  const retryAfter = parseRetryAfterMs(response.headers.get('retry-after')); // @2
+  await discard(response);
+  if (attempt &lt; this.maxRetries) {
+    await this.sleep(Math.min(this.maxDelayMs, retryAfter ?? this.backoffMs(attempt))); // @3
+    continue;
+  }
+  throw new SimplerApiError(
+    status === 429 ? 'rate_limited' : 'server',
+    status === 429
+      ? 'Simpler.Grants.gov rate limit exceeded (HTTP 429) and retries were exhausted.'
+      : `Simpler.Grants.gov returned a server error (HTTP ${status}) and retries were exhausted.`,
+    status
+  );
+}</pre>
+      <ol class="code-notes">
+        <li><strong>Only temporary failures are retried.</strong> <code>429</code> means "slow down", and any status from 500 up means the server had a problem.</li>
+        <li><strong>Obey the server's hint.</strong> A server can send a <code>Retry-After</code> header saying how long to wait, as seconds or as a date. A helper turns either form into milliseconds (or <code>null</code> if the header is missing or nonsense).</li>
+        <li><strong>The wait is capped.</strong> <code>Math.min(this.maxDelayMs, ...)</code> stops a server from making the client wait an hour. If there is no hint, the client uses its own backoff.</li>
+      </ol>
+      <p>The own backoff doubles the wait each time and adds a little randomness (<em>jitter</em>):</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/simpler/client.ts:209-212">private backoffMs(attempt: number): number {
+  const exponential = Math.min(this.maxDelayMs, this.baseDelayMs * 2 ** attempt); // @1
+  return Math.round(exponential * (0.5 + this.random() * 0.5)); // @2
+}</pre>
+      <ol class="code-notes">
+        <li><strong>Doubling.</strong> With a base of 500 ms the waits are about 500, 1000, 2000 milliseconds. <code>2 ** attempt</code> is "2 to the power of attempt". Longer and longer gaps give a struggling server room to recover.</li>
+        <li><strong>Jitter.</strong> Multiplying by a random number between 0.5 and 1 means that many callers who failed at the same moment do not all retry at the same moment. (<code>this.random</code> is a parameter so that a test can make it predictable.)</li>
+      </ol>
+      <details class="deep-dive">
+        <summary>Deep dive: why the search request can be retried at all</summary>
+        <p>Retrying a request that <em>changes</em> something (charging a card, say) can do the change twice. The search endpoint is read-only even though it uses <code>POST</code> (the search terms are sent in the body). So it is safe to repeat, and the client documents that it shares <code>GET</code>'s retry policy. Always ask "is this safe to repeat?" before adding retries to a new call.</p>
+      </details>
+
+      <h2 id="validate">Checking what comes back</h2>
+      <p>After the status checks the client has a successful answer. It still does not trust it:</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/simpler/client.ts:190-205">let text: string;
+try {
+  text = await response.text(); // @1
+} catch {
+  throw new SimplerApiError('network', 'Could not read the response from Simpler.Grants.gov.');
+}
+if (text.length &gt; MAX_BODY_CHARS) { // @2
+  throw new SimplerApiError('malformed_response', 'Simpler.Grants.gov response was unexpectedly large.');
+}
+let json: unknown; // @3
+try {
+  json = JSON.parse(text);
+} catch {
+  throw new SimplerApiError('malformed_response', 'Simpler.Grants.gov returned a response that is not valid JSON.');
+}
+return { json, sha256: createHash('sha256').update(text).digest('hex') }; // @4</pre>
+      <ol class="code-notes">
+        <li><strong>Read the body as text first.</strong> That lets the client look at its size and fingerprint it before parsing.</li>
+        <li><strong>A size cap.</strong> A server that sends gigabytes would use up the app's memory. Five million characters is far more than a real answer.</li>
+        <li><strong>The value is typed <code>unknown</code>.</strong> TypeScript's way of saying "this came from outside; prove what it is before you use it". The client does not guess.</li>
+        <li><strong>A fingerprint.</strong> The SHA-256 hash of the exact text identifies the answer, which is useful for knowing whether a document changed between two downloads.</li>
+      </ol>
+      <p>The client hands back <code>unknown</code> JSON. The next layer checks its <em>shape</em> with a <button class="term" data-term="zod">Zod</button> schema. Here is the search-response checker:</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/simpler/search.ts:100-117">export function parseSearchResponse(json: unknown): SearchResult {
+  const envelope = SimplerSearchResponseSchema.safeParse(json); // @1
+  if (!envelope.success) {
+    const where = envelope.error.issues
+      .slice(0, 5)
+      .map((issue) =&gt; issue.path.join('.') || '(root)')
+      .join(', '); // @2
+    throw new SimplerApiError('malformed_response', `Simpler.Grants.gov search response did not match the expected shape (${where}).`);
+  }
+  const candidates: SearchCandidate[] = [];
+  let skipped = 0;
+  for (const item of envelope.data.data) {
+    const parsed = SimplerSearchItemSchema.safeParse(item); // @3
+    if (parsed.success) candidates.push(mapSearchItem(parsed.data));
+    else skipped += 1; // @4
+  }
+  return { candidates, totalRecords: envelope.data.pagination_info?.total_records ?? null, skipped, raw: json };
+}</pre>
+      <ol class="code-notes">
+        <li><strong><code>safeParse</code> never throws.</strong> It returns either <code>{ success: true, data }</code> or <code>{ success: false, error }</code>. The outer envelope (a <code>data</code> list and a <code>pagination_info</code> object) is checked first.</li>
+        <li><strong>Error messages name fields, not content.</strong> Only the <em>paths</em> of the failing fields (such as <code>data.0.opportunity_id</code>) go into the message. The values could be large or sensitive.</li>
+        <li><strong>Each item is checked on its own.</strong> The API is "in active development" and listings are not all alike.</li>
+        <li><strong>One bad item does not ruin the list.</strong> It is counted in <code>skipped</code> and the rest are used. The count is shown to developers, so nothing is hidden.</li>
+      </ol>
+      <p>What the checked answer looks like, step by step, is on the data pop-up: <button class="shape" data-hop="find-simpler">see the request and the answer</button>.</p>
+      <aside class="callout callout--try">
+        <p class="callout-title">Try it</p>
+        <p>Open <code>src/nofo/simpler/schemas.ts</code>. Find a field marked <code>.nullish()</code> and one that is required. Why do you think <code>attachments</code> is required while <code>opportunity_title</code> is not? (Hint: a comment above it explains.)</p>
+      </aside>
+
+      <h2 id="errors">Errors that are safe to show</h2>
+      <p>Everything the client throws is a <code>SimplerApiError</code> with a <code>kind</code> from a fixed list (<code>config</code>, <code>auth</code>, <code>not_found</code>, <code>rate_limited</code>, <code>server</code>, <code>network</code>, <code>timeout</code>, <code>bad_request</code>, <code>malformed_response</code>).</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/simpler/client.ts:14-27">/**
+ * Error from the Simpler.Grants.gov client. Messages never contain the API
+ * key, request headers or response bodies.
+ */
+export class SimplerApiError extends Error {
+  constructor(
+    public readonly kind: SimplerErrorKind, // @1
+    message: string,
+    public readonly status?: number
+  ) {
+    super(message);
+    this.name = 'SimplerApiError';
+  }
+}</pre>
+      <ol class="code-notes">
+        <li><strong>A machine-readable reason.</strong> Code can look at <code>kind</code> and decide what to do, without parsing a sentence. <code>public readonly</code> in a constructor is TypeScript shorthand for "make this a field of the object".</li>
+      </ol>
+      <p>The web route then translates those errors into something the <em>browser</em> may see. The page only needs the gist, and it should never see internals:</p>
+      <pre class="code" data-lang="ts" data-source="src/web/routes/nofo.ts:101-106">if (error instanceof SimplerApiError) {
+  // Messages from this client never contain the key or response content, but the browser only needs the gist.
+  return error.kind === 'config'
+    ? new GrantServerError('MISSING_CONFIG', 'Grant search needs SIMPLER_GRANTS_API_KEY to be set on the server.', false)
+    : new GrantServerError('API_ERROR', 'The grant search service could not be reached. Please try again in a moment.', true); // @1
+}</pre>
+      <ol class="code-notes">
+        <li><strong>Generic message, plus <code>retryable: true</code>.</strong> Whether the cause was a timeout or a 503, the person sees the same friendly sentence and the page knows that trying again is reasonable.</li>
+      </ol>
+
+      <h2 id="model-api">The same ideas for the language model's API</h2>
+      <p>The model is just another API: an address, a key, a request, an answer. GrantFlow uses the official Anthropic SDK, which makes the HTTP request for you, but the concerns are the same. Here is the one place the app calls it:</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/llm.ts:78-96">return async (call: LlmCall): Promise&lt;LlmResult&gt; =&gt; {
+  try {
+    const response = await client.messages.create({ // @1
+      model,
+      max_tokens: call.maxTokens, // @2
+      system: call.system, // @3
+      messages: [{ role: 'user', content: call.user }], // @4
+      output_config: { format: { type: 'json_schema', schema: call.schema }, ...(effort ? { effort } : {}) }, // @5
+    });
+    return {
+      text: response.content // @6
+        .filter((block): block is Anthropic.TextBlock =&gt; block.type === 'text')
+        .map((block) =&gt; block.text)
+        .join(''),
+      stopReason: response.stop_reason,
+      model: response.model,
+      inputTokens: response.usage.input_tokens,
+      outputTokens: response.usage.output_tokens,
+    };</pre>
+      <ol class="code-notes">
+        <li><strong>One request, one complete answer.</strong> The model call is <em>not</em> streamed here: the code waits for the whole answer, then checks it.</li>
+        <li><strong>A cap on the answer's length,</strong> measured in tokens (roughly word pieces). It also limits cost.</li>
+        <li><strong>The system prompt:</strong> fixed rules written by the developers.</li>
+        <li><strong>The user message:</strong> the material for this call, with any untrusted text clearly fenced inside it.</li>
+        <li><strong>Structured output.</strong> The JSON schema tells the model the exact shape to answer in. <code>effort</code> is how hard the model should think. Notice what is <em>missing</em>: no temperature or other sampling settings, because several current models reject them.</li>
+        <li><strong>The answer is a list of "blocks".</strong> The code keeps only the text blocks and joins them. This text is a JSON string that the next layer must parse and verify. It is not trusted just because it follows a schema.</li>
+      </ol>
+      <p>What the answer object looks like (values made up for this page; the fields are the ones the code reads):</p>
+      <pre class="code" data-lang="json" data-illustrative>{
+  "type": "message",
+  "role": "assistant",
+  "model": "&lt;the model id&gt;",
+  "content": [
+    { "type": "text", "text": "{\"projectTypes\":[{\"type\":\"technology\",\"quote\":\"intelligent transportation system\"}]}" } // @1
+  ],
+  "stop_reason": "end_turn", // @2
+  "usage": { "input_tokens": 612, "output_tokens": 148 }
+}</pre>
+      <ol class="code-notes">
+        <li><strong>The JSON answer is a string inside JSON.</strong> That is why it has escaped quotes (<code>\"</code>). The code must <code>JSON.parse</code> it, then validate the result, because the content can still be wrong.</li>
+        <li><strong>Why the model stopped.</strong> The app treats <code>refusal</code> and <code>max_tokens</code> (cut off) as failures and falls back to a template instead of using half an answer.</li>
+      </ol>
+      <p>The <a href="/learn/llm-basics.html">model lesson</a> covers the model calls and all twelve prompts. For one worked example now, open <button class="shape" data-hop="find-profile-call">the first model call in detail</button>: what goes in, what comes out, and what code checks.</p>
+
+      <h2 id="testing">Testing without the internet</h2>
+      <p>Tests must be fast, free and repeatable, so they never call the real API. That works because the client takes its <code>fetch</code> as a parameter (<code>fetchImpl</code>), a pattern called <button class="term" data-term="dependency-injection">dependency injection</button>. A test passes in a <button class="term" data-term="fixture">fake</button> that returns prepared answers:</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/simpler/client.test.ts:78-86">it('429 honors Retry-After then succeeds', async () =&gt; {
+  let n = 0;
+  const { client, fetchImpl, sleeps } = makeClient(() =&gt;
+    ++n === 1 ? jsonResponse({}, 429, { 'retry-after': '2' }) : jsonResponse({ data: 1 }) // @1
+  );
+  await expect(client.getJson('/x')).resolves.toMatchObject({ json: { data: 1 } }); // @2
+  expect(fetchImpl.calls).toHaveLength(2); // @3
+  expect(sleeps).toEqual([2000]); // @4
+});</pre>
+      <ol class="code-notes">
+        <li><strong>A scripted server.</strong> The first call gets a 429 with <code>Retry-After: 2</code>, every later call gets a success.</li>
+        <li><strong>The client recovers.</strong> From the outside the call simply succeeds.</li>
+        <li><strong>Exactly two requests were made.</strong> One failed, one retried.</li>
+        <li><strong>It waited as told, without really waiting.</strong> The <code>sleep</code> function is also injected, so the test only records "2000 ms" instead of pausing for two seconds.</li>
+      </ol>
+      <details class="check">
+        <summary>Check your understanding: what would the test above look like for a 404?</summary>
+        <p>The scripted server would return a 404 once. The expected result is an error of kind <code>not_found</code>, exactly one request in <code>fetchImpl.calls</code> (no retry) and no sleeping. There is a test like that in the same file.</p>
+      </details>
+
+      <h2 id="recap">Recap: data in, data out</h2>
+      <table class="plain">
+        <thead><tr><th></th><th>What</th></tr></thead>
+        <tbody>
+          <tr><td>In</td><td>A method, a path (never a full address) and, for search, a JSON body such as <button class="shape" data-shape="find-plan">the search request</button>.</td></tr>
+          <tr><td>Out (success)</td><td><code>{ json: unknown, sha256: string }</code>, then <code>parseSearchResponse</code> turns the JSON into checked candidates.</td></tr>
+          <tr><td>Out (failure)</td><td>A <code>SimplerApiError</code> with a <code>kind</code> and a safe message; the route turns it into the standard <button class="shape" data-shape="find-express">error envelope</button>.</td></tr>
+        </tbody>
+      </table>
+      <p>Where to look in the code: <code>src/nofo/simpler/client.ts</code> (the client), <code>src/nofo/simpler/search.ts</code> (the search request and its answer), <code>src/nofo/simpler/schemas.ts</code> (Zod schemas), <code>src/nofo/llm.ts</code> (the model call), <code>src/nofo/simpler/client.test.ts</code> (the tests).</p>
+    </main>
+  </div>
+  <script src="/vendor/highlightjs/highlight.min.js"></script>
+  <script src="/learn/learn-util.js"></script>
+  <script src="/learn/learn-pages.js"></script>
+  <script src="/learn/glossary-data.js"></script>
+  <script src="/learn/learn-shapes.js"></script>
+  <script src="/learn/learn.js"></script>
+  <script src="/js/floating-menu.js"></script>
+</body>
+</html>

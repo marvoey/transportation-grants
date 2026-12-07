@@ -1,0 +1,7 @@
+package: @highlightjs/cdn-assets
+version: 11.12.0
+license: BSD-3-Clause
+file: highlight.min.js
+sha256: 8ab71eb09c51f501e5e25157d9cff100e46cc29bcbfc744d0b746d451fca7f53
+
+Copied by scripts/vendor-highlight.mjs (yarn learn:vendor). Do not edit by hand.

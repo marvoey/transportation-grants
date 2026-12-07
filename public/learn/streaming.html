@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+  <link rel="icon" href="/favicon.ico?v=2" sizes="any">
+  <title>Streaming progress · Learn how GrantFlow works</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/theme-afs.css">
+  <link rel="stylesheet" href="/css/floating-menu.css">
+  <link rel="stylesheet" href="/css/learn.css">
+</head>
+<body data-page="streaming">
+  <a class="skip-link" href="#content">Skip to the lesson</a>
+  <header class="learn-header" id="learnHeader"></header>
+  <div class="learn-layout">
+    <nav class="learn-sidebar" id="learnSidebar" aria-label="Lessons"></nav>
+    <main class="learn-article" id="content" tabindex="-1">
+      <noscript><p class="callout callout--warn">These lessons use JavaScript for the pop-up boxes, the code highlighting and the menu. Without it you can still read the text, but the pop-ups will not open. <a href="/learn/">Start page</a>.</p></noscript>
+
+      <p class="lesson-meta" data-lesson-meta></p>
+      <h1>Streaming progress: NDJSON, not SSE</h1>
+      <p class="lesson-lead">A search can take many seconds. This lesson shows how GrantFlow tells the person what is happening while it works, why it uses newline-delimited JSON instead of Server-Sent Events, and exactly how the server and the browser code do it.</p>
+
+      <aside class="callout callout--goal">
+        <p class="callout-title">In this lesson</p>
+        <ul>
+          <li>Four ways to send updates to a page, and when each one fits.</li>
+          <li>Why <button class="term" data-term="sse">SSE</button> was <em>not</em> the answer here.</li>
+          <li>The <button class="term" data-term="ndjson">NDJSON</button> format and the four kinds of line the app sends.</li>
+          <li>The server function that writes the stream, and the browser loop that reads it, line by line.</li>
+          <li>What happens when something fails <em>after</em> the stream has started.</li>
+        </ul>
+        <p>Prerequisites: <a href="/learn/data-flow.html">The journey of a request</a> and <a href="/learn/calling-an-api.html">Calling an API</a>.</p>
+      </aside>
+
+      <h2 id="problem">The problem: a long wait</h2>
+      <p>Pressing Send on Find grants starts a chain of work: a model call to read the description, up to four searches of the grants API, scoring, a check of which documents exist, and two more model calls to write text. That can take several seconds. If the page shows nothing during that time, people click again or leave.</p>
+      <p>There are two ways to fill the wait. You can <em>fake</em> progress (a bar that creeps along on a timer), or you can report <em>real</em> progress. GrantFlow reports real steps, and its progress panel says so in its own header comment: "Nothing here guesses at progress: it only shows what the server reported." That requires a way for the server to send news while it is still working.</p>
+
+      <h2 id="options">Four ways to send updates</h2>
+      <table class="plain">
+        <thead><tr><th>Technique</th><th>How it works</th><th>Good at</th><th>Limits</th><th>In GrantFlow?</th></tr></thead>
+        <tbody>
+          <tr><td><button class="term" data-term="polling">Polling</button></td><td>The page asks "done yet?" every few seconds with a normal request.</td><td>Simplicity; survives restarts and flaky networks.</td><td>Updates arrive late; many small requests.</td><td><strong>Yes</strong>, for <em>Prepare</em> (see below).</td></tr>
+          <tr><td><button class="term" data-term="sse">Server-Sent Events</button></td><td>The page opens one connection with <code>EventSource</code>; the server keeps it open and pushes text events.</td><td>One-way live feeds; automatic reconnect; built into browsers.</td><td><code>GET</code> only: no request body, and no custom headers.</td><td>No.</td></tr>
+          <tr><td><button class="term" data-term="websocket">WebSocket</button></td><td>One two-way connection that stays open.</td><td>Chat, games, shared editing: both sides talk at any time.</td><td>More machinery to build, host and secure.</td><td>No.</td></tr>
+          <tr><td><button class="term" data-term="ndjson">NDJSON over fetch</button></td><td>An ordinary <code>fetch</code> whose response is kept open; each line is a JSON message.</td><td>Any method, including <code>POST</code> with a body; trivial format.</td><td>You write the reading loop; no automatic reconnect.</td><td><strong>Yes</strong>, for <em>Find grants</em> and <em>Assess</em>.</td></tr>
+        </tbody>
+      </table>
+
+      <h2 id="why-not-sse">Why not SSE?</h2>
+      <p>SSE is a good technology, and it is the one most tutorials mention first, so it is fair to ask why this app does not use it. The deciding fact is about what the page has to <em>send</em>:</p>
+      <ul>
+        <li>Find grants needs to send up to six messages of up to 4,000 characters each, as a <code>POST</code> body. <code>EventSource</code> cannot do that: it makes a <code>GET</code> request with no body. You would have to squeeze the person's project description into a web address, where it would also be written to logs.</li>
+        <li><code>EventSource</code> cannot set custom headers either, so it is awkward to add anything later such as an authorization header.</li>
+        <li>Automatic reconnection, SSE's best feature, would not help here. If the connection drops halfway through, a reconnect would have to <em>start the whole job again</em> (more model calls, more cost), so it is better to fail clearly and let the person decide.</li>
+      </ul>
+      <p>SSE and NDJSON are very similar ideas: both are a long-lived response made of small messages. Compare what one progress message looks like in each:</p>
+      <pre class="code" data-lang="text" data-illustrative>event: progress
+data: {"id":"read","status":"running"}
+</pre>
+      <pre class="code" data-lang="json" data-illustrative>{"type":"progress","id":"read","status":"running"}</pre>
+      <p>SSE needs a special layout (<code>event:</code> and <code>data:</code> lines, then a blank line) and its own parser. NDJSON is just JSON followed by a newline, and the browser already knows how to parse JSON.</p>
+      <aside class="callout callout--why">
+        <p class="callout-title">Why it matters</p>
+        <p>Choosing a technique is a design decision with reasons, not a fashion. If a feature only needs one-way news and a <code>GET</code>, SSE is excellent. If it must send a body, or the job should not silently restart, a streamed <code>fetch</code> is simpler. Neither is universally better.</p>
+      </aside>
+      <details class="deep-dive">
+        <summary>Deep dive: can fetch read SSE too?</summary>
+        <p>Yes. A <code>fetch</code> with <code>POST</code> can read a <code>text/event-stream</code> response with exactly the same reader loop shown below, and several libraries do this. But then you are writing your own SSE parser and gaining nothing over NDJSON, whose parser is five lines long. That is the reason for the choice, not a limitation of fetch.</p>
+      </details>
+
+      <h2 id="ndjson-format">The NDJSON format</h2>
+      <p><button class="term" data-term="ndjson">NDJSON</button> has three rules: every line is one complete JSON value; lines are separated by a newline character (<code>\n</code>); there is no outer array and no commas between lines. Because each line stands alone, the reader can use line 1 while the server is still producing line 5.</p>
+      <p>GrantFlow sends four kinds of line, told apart by the <code>type</code> field:</p>
+      <table class="plain">
+        <thead><tr><th><code>type</code></th><th>Meaning</th><th>How many</th></tr></thead>
+        <tbody>
+          <tr><td><code>progress</code></td><td>One step of the work. A step with the same <code>id</code> replaces the earlier line, so "running" becomes "done".</td><td>Many</td></tr>
+          <tr><td><code>console</code></td><td>A note for the developer console (for example the exact search request).</td><td>Some, optional</td></tr>
+          <tr><td><code>result</code></td><td>The finished answer, in <code>data</code>.</td><td>Exactly one, last, if all went well</td></tr>
+          <tr><td><code>error</code></td><td>The work failed. Safe message, a code, and whether trying again is sensible.</td><td>At most one, last, instead of the result</td></tr>
+        </tbody>
+      </table>
+      <p>To see real example lines for each, open <button class="shape" data-hop="find-stream">the stream data pop-up</button>.</p>
+
+      <h2 id="server-side">The server side: writing the stream</h2>
+      <p>Both streaming routes use one helper, <code>streamLines</code>. It takes the response object, a function that does the work (and reports progress through a callback it is handed), and a label for the log.</p>
+      <pre class="code" data-lang="ts" data-source="src/web/routes/nofo.ts:123-147">async function streamLines(res: Response, work: (onProgress: ProgressFn, onConsole: ConsoleFn) =&gt; Promise&lt;unknown&gt;, label: string): Promise&lt;void&gt; {
+  res.status(200); // @1
+  res.set({ 'Content-Type': 'application/x-ndjson; charset=utf-8', 'X-Accel-Buffering': 'no', 'X-Content-Type-Options': 'nosniff' }); // @2
+  res.flushHeaders(); // @3
+  const send = (line: Record&lt;string, unknown&gt;): void =&gt; {
+    if (!res.writableEnded &amp;&amp; !res.destroyed) res.write(JSON.stringify(line) + '\n'); // @4
+  };
+  try {
+    const result = await work(
+      (event) =&gt; send({ type: 'progress', ...event }), // @5
+      (line) =&gt; send({ type: 'console', kind: line.kind, text: line.text })
+    );
+    send({ type: 'result', data: result }); // @6
+  } catch (e) {
+    const failure = translate(e); // @7
+    logger.error(`${label} stream failed: ${failure instanceof Error ? failure.name : 'error'}`); // @8
+    send(
+      failure instanceof GrantServerError
+        ? { type: 'error', error: failure.message, code: failure.code, retryable: failure.retryable }
+        : { type: 'error', error: 'Something went wrong. Please try again.', code: 'INTERNAL_ERROR', retryable: true }
+    );
+  } finally {
+    res.end(); // @9
+  }
+}</pre>
+      <ol class="code-notes">
+        <li><strong>The status is sent first, and it is always 200.</strong> This is the key consequence of streaming: the HTTP status is part of the first bytes, before the work has even started. So from now on the status code can no longer say whether the job worked. The success or failure moves into the <em>last line</em> of the stream.</li>
+        <li><strong>The headers.</strong> <code>application/x-ndjson</code> tells the browser what the body is. <code>X-Accel-Buffering: no</code> asks nginx-style proxies, which like to collect output before passing it on, not to hold the lines back. <code>nosniff</code> stops browsers from guessing a different content type.</li>
+        <li><strong>Send the headers right now.</strong> Without <code>flushHeaders()</code> Node may wait until the first piece of body is ready. Flushing lets the page know immediately that the stream is open.</li>
+        <li><strong><code>send</code> writes one line.</strong> <code>JSON.stringify</code> turns an object into one line of JSON (it never includes a raw newline inside), and <code>'\n'</code> ends the line. The check first makes sure the connection is still open: a person may have closed the tab, and writing to a closed connection would throw.</li>
+        <li><strong>The callback pattern.</strong> The work function does not know about HTTP. It is given a function, <code>onProgress</code>, and calls it with small objects whenever it finishes a step. This wrapper turns each call into a line. The same work function can be used without streaming by passing nothing.</li>
+        <li><strong>The result line.</strong> When the work finishes, its return value becomes the last line. It is the same object that the non-streaming route returns in the usual envelope.</li>
+        <li><strong>Failures are translated.</strong> The real error could be a timeout, a missing key or a bug. <code>translate</code> maps known errors to safe, generic messages with an error code and a <code>retryable</code> flag. Anything unknown becomes "Something went wrong".</li>
+        <li><strong>Log the type of the error, never the message.</strong> Only the error's <em>name</em> is logged, never text a person wrote, because an error message can contain it.</li>
+        <li><strong><code>finally</code> always closes the stream.</strong> Whether the work succeeded or failed, <code>res.end()</code> runs. A stream that never ends would leave the page waiting forever.</li>
+      </ol>
+      <p>The progress callback itself is protected, so a bug in the display can never break the real work:</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/progress.ts:17-25">export function safeProgress(listener?: ProgressFn): ProgressFn {
+  return (event) =&gt; {
+    try {
+      listener?.(event); // @1
+    } catch {
+      /* progress is a courtesy; it must never change the result */ // @2
+    }
+  };
+}</pre>
+      <ol class="code-notes">
+        <li><strong><code>?.</code> calls the function only if it exists.</strong> A listener is optional: the command-line tools run the same service with no progress display at all.</li>
+        <li><strong>Reporting must never be able to cause a failure.</strong> If the listener throws, the error is swallowed. This is a design rule: a courtesy feature must not be able to break the main feature.</li>
+      </ol>
+      <p>Last, the route decides <em>when</em> to stream. It checks the input before any stream starts, so a bad request still gets an ordinary, honest <code>400</code>:</p>
+      <pre class="code" data-lang="ts" data-source="src/web/routes/nofo.ts:297-308">res.set('Cache-Control', NO_STORE);
+if (req.query.stream !== '1') { // @1
+  const result = await run();
+  res.json(successResponse(result, result.shortlist.length));
+  return;
+}
+
+// Streaming: bad input is rejected here, before any stream starts, so it keeps its normal 400.
+if (!DiscoverInputSchema.safeParse(req.body).success) { // @2
+  throw new GrantServerError('VALIDATION_ERROR', 'The request is not valid.', false);
+}
+await streamLines(res, run, 'Discover'); // @3</pre>
+      <ol class="code-notes">
+        <li><strong>One route, two modes.</strong> Without <code>?stream=1</code> the route behaves like any JSON API. This keeps the command-line tools and tests simple.</li>
+        <li><strong>Validate first.</strong> Once streaming starts the status is 200 for good, so anything that can be refused with a proper status must be refused before that point.</li>
+        <li><strong>Hand over to the helper.</strong> <code>run</code> is the work function (the same one used above in the non-streaming branch).</li>
+      </ol>
+
+      <h2 id="browser-side">The browser side: reading the stream</h2>
+      <p>On the page, <code>ProgressPanel.stream</code> sends the request and reads the response as it arrives. First it sends the request and checks for the kinds of failure that happen <em>before</em> any stream exists:</p>
+      <pre class="code" data-lang="js" data-source="public/js/progress-panel.js:151-164">async function stream(url, body, onStep, onConsole) {
+  var response;
+  try {
+    response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); // @1
+  } catch (e) {
+    throw new Error('Could not reach the server. Check your connection and try again.');
+  }
+  if (!response.ok || (response.headers.get('content-type') || '').indexOf('ndjson') === -1) { // @2
+    var failure = null;
+    try { failure = await response.json(); } catch (e) { failure = null; }
+    var err = new Error(failure &amp;&amp; failure.error ? failure.error : 'The request failed (HTTP ' + response.status + ').');
+    err.status = response.status;
+    throw err;
+  }</pre>
+      <ol class="code-notes">
+        <li><strong>A POST with a JSON body.</strong> Exactly what <code>EventSource</code> cannot do. The body is the person's messages.</li>
+        <li><strong>Refusals come back as ordinary JSON.</strong> A bad request (400), a rate limit (429) or a missing key (503) is answered before streaming starts, with the usual error envelope. This check notices that (the status is not ok, or the content type is not NDJSON), reads the JSON and throws its message so the page can show it.</li>
+      </ol>
+      <p>Then the reading loop:</p>
+      <pre class="code" data-lang="js" data-source="public/js/progress-panel.js:165-189">var result = null;
+function handle(line) { // @1
+  if (line.type === 'progress') onStep(line);
+  else if (line.type === 'console') { if (onConsole) onConsole(line); }
+  else if (line.type === 'result') result = line.data;
+  else if (line.type === 'error') throw new Error(line.error || 'The request failed.'); // @2
+}
+if (response.body &amp;&amp; response.body.getReader) {
+  var reader = response.body.getReader(); // @3
+  var decoder = new TextDecoder(); // @4
+  var buffer = '';
+  for (;;) {
+    var chunk = await reader.read(); // @5
+    if (chunk.done) break;
+    buffer += decoder.decode(chunk.value, { stream: true }); // @6
+    var parsed = D.parseNdjson(buffer); // @7
+    buffer = parsed.rest;
+    parsed.events.forEach(handle);
+  }
+  D.parseNdjson(buffer + decoder.decode() + '\n').events.forEach(handle); // @8
+} else {
+  D.parseNdjson((await response.text()) + '\n').events.forEach(handle); // @9
+}
+if (!result) throw new Error('The request ended before a result arrived. Please try again.'); // @10
+return result;</pre>
+      <ol class="code-notes">
+        <li><strong>One function decides what each line means,</strong> by its <code>type</code>. Unknown types are simply ignored, which makes it safe to add new line types later.</li>
+        <li><strong>An error line becomes a thrown error.</strong> This is how a failure <em>after</em> the 200 status reaches the page's normal error handling.</li>
+        <li><strong>A reader on the body.</strong> <code>response.body</code> is a <code>ReadableStream</code>. <code>getReader()</code> lets you pull one chunk at a time as bytes arrive.</li>
+        <li><strong>A decoder.</strong> Chunks are raw bytes (a <code>Uint8Array</code>). <code>TextDecoder</code> turns them into text.</li>
+        <li><strong>Wait for the next chunk.</strong> <code>read()</code> pauses until the server sends more or the response ends (<code>done</code>). This loop is what makes the page update live.</li>
+        <li><strong><code>{ stream: true }</code> matters.</strong> A character such as "é" or "—" is more than one byte, and a chunk can end in the middle of it. With <code>stream: true</code> the decoder keeps the half character and finishes it with the next chunk.</li>
+        <li><strong>Find the complete lines.</strong> The helper splits the text at newlines. All lines but the last are complete and are returned as <code>events</code>. The last piece may be half a line, so it is returned as <code>rest</code> and put back in front of the next chunk (see the trace below).</li>
+        <li><strong>Flush at the end.</strong> When the stream ends, whatever is left (plus any bytes still inside the decoder) is parsed once more. The added <code>'\n'</code> completes a last line that had no trailing newline.</li>
+        <li><strong>A fallback.</strong> A browser without stream readers reads the whole text at the end. The page still works, only without live updates.</li>
+        <li><strong>No result is a failure.</strong> If the connection dropped before the <code>result</code> line, the page must not pretend all went well. It says so and lets the person try again.</li>
+      </ol>
+
+      <h3 id="chunks">Why the buffer matters: chunks are not lines</h3>
+      <p>The network delivers bytes in chunks of whatever size it likes. A chunk can hold half a line, several lines, or a line and a half. The reader must never assume that one chunk is one line. Here is a real trace through the helper with three chunks that split lines in awkward places (computed by running the actual <code>parseNdjson</code> function):</p>
+      <table class="plain">
+        <thead><tr><th>Chunk that arrives</th><th>Complete lines found</th><th><code>rest</code> kept for next time</th></tr></thead>
+        <tbody>
+          <tr><td><code>{"type":"progress","id":"re</code></td><td>none</td><td><code>{"type":"progress","id":"re</code></td></tr>
+          <tr><td><code>ad","status":"running"}⏎{"type":"progress","id":"plan","status":"ru</code></td><td>1: the <code>read</code> step</td><td><code>{"type":"progress","id":"plan","status":"ru</code></td></tr>
+          <tr><td><code>nning"}⏎{"type":"result","data":{}}⏎</code></td><td>2: the <code>plan</code> step and the result</td><td>(empty)</td></tr>
+        </tbody>
+      </table>
+      <p>(⏎ stands for the newline character.) And here is the helper that does it:</p>
+      <pre class="code" data-lang="js" data-source="public/js/discover-util.js:297-312">function parseNdjson(buffer) {
+  var parts = String(buffer).split('\n'); // @1
+  var rest = parts.pop(); // @2
+  var events = [];
+  parts.forEach(function (line) {
+    line = line.trim();
+    if (!line) return; // @3
+    try {
+      var value = JSON.parse(line);
+      if (value &amp;&amp; typeof value === 'object') events.push(value); // @4
+    } catch (e) {
+      /* a damaged line is dropped; the final result line is what matters */ // @5
+    }
+  });
+  return { events: events, rest: rest };
+}</pre>
+      <ol class="code-notes">
+        <li><strong>Cut at every newline.</strong> If the text ends with a newline, the last piece is an empty string; otherwise it is a partial line.</li>
+        <li><strong><code>pop()</code> removes the last piece</strong> and keeps it as <code>rest</code>. Everything before it was followed by a newline, so it is complete.</li>
+        <li><strong>Blank lines are skipped.</strong></li>
+        <li><strong>Only JSON objects count.</strong> A line that parses to a number or a string is not one of the app's messages.</li>
+        <li><strong>A damaged line is dropped, not fatal.</strong> Being forgiving here is deliberate; the last line, the result, is what matters, and its absence is detected later (note 10 above).</li>
+      </ol>
+      <aside class="callout callout--warn">
+        <p class="callout-title">Common mistake</p>
+        <p>Calling <code>JSON.parse</code> on each chunk as it arrives. It works in a quick test on a fast connection, where each chunk happens to be one line, and then fails in production when a chunk is split. Always buffer, split on newlines and keep the remainder.</p>
+      </aside>
+
+      <h2 id="state">Turning lines into what the person sees</h2>
+      <p>Each <code>progress</code> line updates a small list of steps, matched by <code>id</code>. The page then draws it with <button class="term" data-term="textcontent">textContent</button>. The data pop-up shows two lines going in and the one step that comes out: <button class="shape" data-hop="find-browser">open the browser step</button>.</p>
+      <details class="deep-dive">
+        <summary>Deep dive: why a step stays "running" for at least 300 ms</summary>
+        <p>Some steps finish almost instantly. If "running" were replaced by "done" within a few milliseconds, the person would never see it and might think the app skipped it. The panel keeps a step in its running look for at least <code>MIN_VISIBLE_MS</code> (300 ms) before showing "done". There is no queue: a slow step never delays another one, and the result is never held back.</p>
+      </details>
+
+      <h2 id="errors">When something fails</h2>
+      <p>Where the failure happens decides how it is reported:</p>
+      <table class="plain">
+        <thead><tr><th>When</th><th>How the server reports it</th><th>How the page notices</th></tr></thead>
+        <tbody>
+          <tr><td>Before the stream (bad input, rate limit, missing key)</td><td>An ordinary HTTP error (400, 429, 503) with the JSON envelope.</td><td><code>!response.ok</code>: it reads the JSON and throws its message.</td></tr>
+          <tr><td>During the stream (a timeout, a model failure, a bug)</td><td>A line <code>{"type":"error", ...}</code>, then the stream ends. HTTP status stays 200.</td><td>The <code>handle</code> function throws on the <code>error</code> line.</td></tr>
+          <tr><td>The connection drops</td><td>Nothing can be sent.</td><td>No <code>result</code> line arrived, so the page throws "The request ended before a result arrived".</td></tr>
+        </tbody>
+      </table>
+      <details class="check">
+        <summary>Check your understanding: the stream sends status 200 and then the job fails. How can the page tell?</summary>
+        <p>By reading the content of the stream, not the status. A failed job ends with an <code>{"type":"error"}</code> line instead of a <code>{"type":"result"}</code> line. If the connection is cut, neither arrives, and the page treats a missing result as a failure.</p>
+      </details>
+
+      <h2 id="model-not-streamed">Is the model's answer streamed too?</h2>
+      <p>No. Some model APIs can send their answer token by token, and chat products use that to show text appearing. GrantFlow does not: it calls the model once and waits for the full answer (<code>client.messages.create</code>, see the <a href="/learn/calling-an-api.html#model-api">previous lesson</a>). The reason is the project's main rule: the model proposes and code checks. Code needs the <em>complete</em> JSON to check every quote and number, and half a JSON document cannot be checked. What the person sees streamed is the app's own <em>steps</em> (the model is asked, the search is built, listings are scored), not the model's words.</p>
+
+      <h2 id="polling">The other pattern in the app: polling</h2>
+      <p>Not every job is streamed. <em>Prepare</em> downloads an opportunity's documents and extracts requirements, which can take minutes. That job runs in a separate process on the server (<a href="/learn/prepare-jobs.html">Preparing an opportunity</a> explains why). The page cannot keep one request open that long reliably, so it asks again every three seconds instead:</p>
+      <pre class="code" data-lang="js" data-source="public/js/discover.js:638-651">async function poll() {
+  if (!document.body.contains(box)) { stop(); return; } // @1
+  try {
+    var next = await request('/prepare/' + encodeURIComponent(item.opportunityId)); // @2
+    if (next.status === 'ready') { stop(); showReady(item, box, next); return; } // @3
+    if (next.status === 'failed') { stop(); showPrepareOffer(item, box, next.error || next.message); return; }
+    if (next.status === 'idle') { stop(); showPrepareOffer(item, box, 'The server lost track of this job (it may have restarted). You can try again.'); return; }
+    showPrepareProgress(item, box, next, startedAt);
+  } catch (e) {
+    // A hiccup while polling is not a failed job: keep trying. // @4
+  }
+  timer = setTimeout(poll, pollMs()); // @5
+}
+timer = setTimeout(poll, pollMs());</pre>
+      <ol class="code-notes">
+        <li><strong>Stop when the card is gone.</strong> If the person started a new search, the card no longer exists. Polling for something nobody can see would waste requests.</li>
+        <li><strong>One ordinary GET.</strong> The server answers with the job's current state.</li>
+        <li><strong>Three ways it can end,</strong> and each one stops the polling: ready, failed, or "idle" (the server restarted and forgot the job).</li>
+        <li><strong>A failed poll is not a failed job.</strong> A network hiccup just means "ask again later". Compare this with the stream, where a dropped connection <em>is</em> a failure, because the stream cannot resume.</li>
+        <li><strong><code>setTimeout</code> that reschedules itself</strong> (every 3 seconds) instead of <code>setInterval</code>. The next wait only starts after the previous request has finished, so slow answers can never pile up on top of each other.</li>
+      </ol>
+
+      <h2 id="demo">Deep dive: demo mode fakes the stream</h2>
+      <details class="deep-dive">
+        <summary>How the demo replays a recorded search with no server</summary>
+        <p>Because the page only needs "a <code>Response</code> whose body is a stream of NDJSON lines", demo mode can replace <code>window.fetch</code> and hand the page a <em>fake</em> <code>Response</code> built from a <code>ReadableStream</code> that emits recorded lines with realistic gaps (<code>public/js/demo-mode.js</code>). The reader loop above cannot tell the difference. This is only possible because the contract between server and page is so small.</p>
+      </details>
+
+      <aside class="callout callout--try">
+        <p class="callout-title">Try it</p>
+        <p>Watch a real stream in a terminal while the app is running (<code>yarn dev:web</code>). The <code>-N</code> flag stops curl from holding output back:</p>
+        <pre class="code" data-lang="bash" data-illustrative>curl -N -X POST 'http://localhost:3000/api/nofo/discover?stream=1' \
+  -H 'Content-Type: application/json' \
+  -d '{"messages":[{"role":"user","content":"We plan to repair a bridge."}]}'</pre>
+        <p>With both keys set you will see progress lines appear one by one, then a result line. Without the grants key you will see a single JSON error instead, which is the "before the stream" case from the table above.</p>
+      </aside>
+
+      <h2 id="recap">Recap: data in, data out</h2>
+      <table class="plain">
+        <thead><tr><th></th><th>What</th></tr></thead>
+        <tbody>
+          <tr><td>In (browser to server)</td><td><button class="shape" data-hop="find-request">a JSON body</button> and <code>?stream=1</code>.</td></tr>
+          <tr><td>Out (server to browser)</td><td>Status 200, then NDJSON lines: <code>progress</code>*, <code>console</code>*, then one <code>result</code> or one <code>error</code>. See <button class="shape" data-shape="progress-event-shape">a progress event</button>.</td></tr>
+          <tr><td>Before the stream</td><td>Ordinary error envelope with a real HTTP status.</td></tr>
+        </tbody>
+      </table>
+      <p>Where to look in the code: <code>src/web/routes/nofo.ts</code> (<code>streamLines</code> and the routes), <code>src/nofo/progress.ts</code> (the event types), <code>public/js/progress-panel.js</code> (the reader and the panel), <code>public/js/discover-util.js</code> (<code>parseNdjson</code>, <code>applyProgress</code>), <code>public/js/discover.js</code> (polling).</p>
+    </main>
+  </div>
+  <script src="/vendor/highlightjs/highlight.min.js"></script>
+  <script src="/learn/learn-util.js"></script>
+  <script src="/learn/learn-pages.js"></script>
+  <script src="/learn/glossary-data.js"></script>
+  <script src="/learn/learn-shapes.js"></script>
+  <script src="/learn/learn.js"></script>
+  <script src="/js/floating-menu.js"></script>
+</body>
+</html>

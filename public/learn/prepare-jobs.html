@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+  <link rel="icon" href="/favicon.ico?v=2" sizes="any">
+  <title>Preparing an opportunity · Learn how GrantFlow works</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/theme-afs.css">
+  <link rel="stylesheet" href="/css/floating-menu.css">
+  <link rel="stylesheet" href="/css/learn.css">
+</head>
+<body data-page="prepare-jobs">
+  <a class="skip-link" href="#content">Skip to the lesson</a>
+  <header class="learn-header" id="learnHeader"></header>
+  <div class="learn-layout">
+    <nav class="learn-sidebar" id="learnSidebar" aria-label="Lessons"></nav>
+    <main class="learn-article" id="content" tabindex="-1">
+      <noscript><p class="callout callout--warn">These lessons use JavaScript for the pop-up boxes, the code highlighting and the menu. Without it you can still read the text, but the pop-ups will not open. <a href="/learn/">Start page</a>.</p></noscript>
+
+      <p class="lesson-meta" data-lesson-meta></p>
+      <h1>Preparing an opportunity: a job that runs on its own</h1>
+      <p class="lesson-lead">Assess can only work on an opportunity whose documents have been downloaded, read and turned into requirements. That preparation takes minutes, spends model calls and handles files from the outside world. So it is not done inside a normal request. It is a <strong>background job</strong> that runs in a <strong>separate process</strong>, behind three safeguards, and the page <strong>polls</strong> to see how it is going.</p>
+
+      <aside class="callout callout--goal">
+        <p class="callout-title">In this lesson</p>
+        <ul>
+          <li>Why a slow, costly, risky task is not done inside one request.</li>
+          <li>The three safeguards on the Prepare route, and the order they are checked in.</li>
+          <li>How a <button class="term" data-term="child-process">child process</button> is started safely: a fixed command line, no shell, a time limit.</li>
+          <li>What each <button class="term" data-term="exit-code">exit code</button> means, and how the status is worked out from them.</li>
+          <li>The status object the page reads, and how the page <button class="term" data-term="polling">polls</button> for it.</li>
+        </ul>
+        <p>Prerequisites: <a href="/learn/http-and-express.html">HTTP and Express</a>, <a href="/learn/calling-an-api.html">Calling an API</a> and <a href="/learn/streaming.html">Streaming progress</a>.</p>
+      </aside>
+
+      <h2 id="why">Why a job, and why a separate process?</h2>
+      <p>Look at what "prepare" has to do. It downloads every document the grants API lists for the opportunity, reads PDFs, web pages and Word files, and then asks the language model to pull the requirements out of the notice, once per batch of text. Three facts about that work shape the design:</p>
+      <table class="plain">
+        <thead><tr><th>Fact</th><th>Problem</th><th>What the app does</th></tr></thead>
+        <tbody>
+          <tr><td>It is <strong>slow</strong>. Extraction alone can take many minutes.</td><td>One request cannot stay open that long reliably (proxies and phones give up), and a request that waits blocks nothing but is easy to lose.</td><td>The route answers at once with "started". The job continues in the background, and the page asks for the status every few seconds.</td></tr>
+          <tr><td>It <strong>costs money</strong>. Every extraction spends model calls.</td><td>The app has no login, so anyone who can reach the page could press the button again and again.</td><td>Three safeguards, below: an allow-list, one job at a time, and a daily cap.</td></tr>
+          <tr><td>It <strong>reads files from outside</strong>. PDFs and web pages are complicated, and a damaged or hostile file can crash or hang a parser.</td><td>If that happened inside the web server's own process, every visitor would be affected.</td><td>The work runs in a <strong>child process</strong>, so a crash or a hang there cannot take the server down, and the server can stop it.</td></tr>
+        </tbody>
+      </table>
+      <p>The children are not new code. They are the same two commands you can type yourself, <code>yarn nofo:ingest &lt;uuid&gt;</code> (download and read the documents, no model) and <code>yarn nofo:extract &lt;uuid&gt;</code> (extract requirements, uses the model). The web server only starts them and watches how they end. This is also why parsing never appears in the server's own code: <code>CLAUDE.md</code> makes it a rule.</p>
+
+      <h2 id="flow">The whole job in six steps</h2>
+      <ol>
+        <li><span class="who who-you">Person</span> <strong>Presses "Prepare this opportunity"</strong> on a listing. The page sends <code>POST /api/nofo/prepare</code> with the opportunity's id.</li>
+        <li><span class="who who-code">Code</span> <strong>The route checks the request</strong> (a strict shape, a valid UUID, both API keys present) and asks the manager to start.</li>
+        <li><span class="who who-code">Code</span> <strong>The manager applies the safeguards,</strong> records a job in memory with status <code>ingesting</code> and starts it in the background. The route answers at once with that state.</li>
+        <li><span class="who who-code">Code</span> <strong>Ingest runs as a child process,</strong> then, if it went well, <strong>extract</strong> runs as a second one. The status moves to <code>extracting</code> in between.</li>
+        <li><span class="who who-you">Page</span> <strong>Polls</strong> <code>GET /api/nofo/prepare/:id</code> every three seconds and shows the <button class="shape" data-shape="prepare-state">status object</button>.</li>
+        <li><span class="who who-code">Code</span> <strong>The job ends</strong> as <code>ready</code> or <code>failed</code>. The page stops asking and either offers Assess or shows the plain-language reason.</li>
+      </ol>
+
+      <h2 id="route">1. The route: a thin front door</h2>
+      <p>The route does little on purpose. It validates, checks that the server could actually do the work, and hands over to the manager.</p>
+      <pre class="code" data-lang="ts" data-source="src/web/routes/nofo.ts:331-345">const input = PrepareInputSchema.safeParse(req.body); // @1
+if (!input.success) throw new GrantServerError('VALIDATION_ERROR', 'The request is not valid.', false);
+const id = parseOpportunityId(input.data.opportunityId);
+
+// Something already prepared needs no keys and no work.
+const current = await prepare.status(id).catch((e) =&gt; { throw translate(e); }); // @2
+if (current.status !== 'ready') {
+  const configured = deps.isPrepareConfigured ?? (() =&gt; isSearchConfigured() &amp;&amp; Boolean(getConfig().anthropic.apiKey));
+  if (!configured()) { // @3
+    throw new GrantServerError('MISSING_CONFIG', 'Preparing an opportunity needs both SIMPLER_GRANTS_API_KEY and ANTHROPIC_API_KEY on the server.', false);
+  }
+}
+const state = await prepare.start(id).catch((e) =&gt; { throw translate(e); }); // @4
+res.set('Cache-Control', NO_STORE);
+res.json(successResponse(state));</pre>
+      <ol class="code-notes">
+        <li><strong>Strict shape, then a valid UUID.</strong> The body may hold only <code>opportunityId</code>, and it is parsed as a UUID. Anything else is a 400 before any work starts (the Express lesson shows this pattern).</li>
+        <li><strong>Ask first, before checking keys.</strong> An opportunity that is already prepared needs no keys and no work, so it is simply reported as ready.</li>
+        <li><strong>No keys, no job.</strong> Preparing needs both the grants key and the model key on the server. Without them the person gets a clear <code>MISSING_CONFIG</code> message instead of a job that fails minutes later.</li>
+        <li><strong>The manager decides.</strong> It may refuse. <code>translate</code> turns its <code>PrepareError</code> into the right HTTP answer: 404 for "not shown recently" and 429 for "busy" or "daily limit".</li>
+      </ol>
+      <p>The route is also behind its own rate limiter, six calls a minute per visitor (by default). That is a separate layer from the three safeguards below, and a good example of <em>defense in depth</em>: if one layer is wrong, another still holds.</p>
+
+      <h2 id="safeguards">2. Three safeguards, checked in a careful order</h2>
+      <p>The manager's header comment says why they exist: <em>"the app has no login and extraction spends model calls."</em> Read <code>start()</code> from the top. The order is part of the design.</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/prepare/manager.ts:114-137">async start(rawId: string): Promise&lt;PrepareState&gt; {
+  const id = parseOpportunityId(rawId);
+
+  const existing = this.jobs.get(id);
+  if (existing &amp;&amp; (existing.status === 'ingesting' || existing.status === 'extracting')) return { ...existing }; // @1
+
+  // Already prepared: nothing to run, nothing to spend, and no allow-list needed.
+  const info = await this.prepared(id);
+  if (info) return this.readyState(id, info, existing); // @2
+
+  if (!this.deps.recent.has(id)) { // @3
+    throw new PrepareError('This opportunity was not in a recent search on this server. Search for it again first.', 'NOT_FOUND');
+  }
+  if (this.current !== null) { // @4
+    throw new PrepareError('Another opportunity is being prepared. Please try again in a few minutes.', 'BUSY');
+  }
+  const today = this.now().toISOString().slice(0, 10);
+  if (this.day !== today) {
+    this.day = today;
+    this.startedToday = 0;
+  }
+  if (this.startedToday &gt;= this.deps.dailyLimit) { // @5
+    throw new PrepareError('The daily limit for preparing opportunities has been reached. Try again tomorrow, or ask an operator to prepare it.', 'DAILY_LIMIT');
+  }</pre>
+      <ol class="code-notes">
+        <li><strong>Already running? Return it.</strong> Pressing the button twice, or from two tabs, gives the same job, not a second one.</li>
+        <li><strong>Already prepared? Return "ready" and stop.</strong> "Prepared" is worked out from the requirements file on disk, so it survives a restart and costs nothing. It comes <em>before</em> the allow-list on purpose: there is nothing to abuse when nothing will run.</li>
+        <li><strong>Safeguard 1, the <button class="term" data-term="allow-list">allow-list</button>.</strong> Only an opportunity this server itself showed in a recent search is accepted. A made-up id is refused with <code>NOT_FOUND</code>.</li>
+        <li><strong>Safeguard 2, one job at a time.</strong> <code>current</code> holds the id being prepared. If it is set, the answer is <code>BUSY</code>, and this is the only refusal the server marks as worth retrying.</li>
+        <li><strong>Safeguard 3, the daily cap.</strong> <code>startedToday</code> counts jobs that really started. The count resets when the date changes, and the limit comes from the <code>PREPARE_DAILY_LIMIT</code> setting (default 5).</li>
+      </ol>
+      <p>Why this order? Cheap, harmless checks come first and the one that counts against a limit comes last. A refused request never uses up the day's allowance, and "busy" is checked before the counter is read, so a person who is told to wait has not lost one of their five.</p>
+
+      <h3 id="recent">Where does the allow-list come from?</h3>
+      <p>When Find grants returns a list, the discover route tells a small object, <code>RecentOpportunities</code>, which ids it just showed. The Prepare route later asks the same object. It is a short-lived memory of what was shown:</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/prepare/recent.ts:8-41">export class RecentOpportunities {
+  private readonly seen = new Map&lt;string, number&gt;(); // @1
+// ...
+  remember(ids: string[]): void {
+    const now = this.clock();
+    for (const raw of ids) {
+      const id = String(raw).toLowerCase();
+      if (!UUID_PATTERN.test(id)) continue; // @2
+      this.seen.delete(id); // re-insert so the oldest entry is always first
+      this.seen.set(id, now + this.ttlMs); // @3
+// ...
+  has(id: string): boolean {
+    const key = String(id).toLowerCase();
+    const expires = this.seen.get(key);
+    if (expires === undefined) return false;
+    if (expires &lt;= this.clock()) { // @4
+      this.seen.delete(key);
+      return false;
+    }
+    return true;
+  }</pre>
+      <ol class="code-notes">
+        <li><strong>A <code>Map</code> from id to an expiry time.</strong> The constructor sets six hours and at most 500 entries.</li>
+        <li><strong>Only well-formed UUIDs are stored,</strong> so junk never gets onto the list.</li>
+        <li><strong>Remembering again refreshes the entry.</strong> The old entry is deleted and the id re-inserted with a new expiry, so the oldest entry is always first and is the one dropped when the list is full.</li>
+        <li><strong>Expired entries are removed when they are looked up.</strong> No timer is needed. The <code>clock</code> is a parameter, so a test can move time forward without waiting.</li>
+      </ol>
+      <aside class="callout callout--why">
+        <p class="callout-title">Why it matters</p>
+        <p>Without the allow-list, the route would be an open invitation: send any UUID, and the server downloads whatever Simpler.Grants.gov has for it and pays a model to read it. With it, the only way to be allowed to prepare something is to have searched in a way that showed it. The list is in memory, so a restart empties it, and a search again fills it. That is the correct failure: refuse, with a message that says "search again first".</p>
+      </aside>
+
+      <h2 id="background">3. Starting the job without waiting for it</h2>
+      <p>After the three checks pass, <code>start()</code> records the job and launches it:</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/prepare/manager.ts:139-155">this.startedToday += 1; // @1
+this.current = id; // @2
+const job: PrepareState = {
+  opportunityId: id,
+  status: 'ingesting',
+  message: MESSAGES.ingesting,
+  partial: false,
+  failedStep: null,
+  error: null,
+  startedAt: this.now().toISOString(),
+  finishedAt: null,
+  requirements: null,
+};
+this.remember(id, job); // @3
+// Runs in the background; progress is read with status().
+void this.execute(job); // @4
+return { ...job };</pre>
+      <ol class="code-notes">
+        <li><strong>The counter goes up now,</strong> before the work, so a job that fails still counts against the day.</li>
+        <li><strong>The lock is taken.</strong> From here until the job ends, every other request gets <code>BUSY</code>.</li>
+        <li><strong>The job is saved in a <code>Map</code></strong> (at most 50 are kept; the oldest finished one is dropped). This is the state the status route reads.</li>
+        <li><strong><code>void this.execute(job)</code>: start it and do not wait.</strong> <code>execute</code> is an async function that takes minutes. Without <code>await</code> the route returns right now with the job in its first state. The <code>void</code> says "I know this promise is not awaited, on purpose". It is safe only because <code>execute</code> catches every error itself.</li>
+      </ol>
+      <aside class="callout callout--warn">
+        <p class="callout-title">Common mistake</p>
+        <p>Starting a background promise and letting an error escape from it. A rejected promise that nobody awaits can crash a Node process. That is why <code>execute</code> wraps everything in <code>try</code>, <code>catch</code> and <code>finally</code> (see below), so nothing is ever thrown out of it.</p>
+      </aside>
+
+      <h2 id="child-process">4. Starting a child process safely</h2>
+      <p>The manager does not start processes itself. It is given a function, <code>run(step, id)</code>, and that function lives in <code>runner.ts</code>. (This is <button class="term" data-term="dependency-injection">dependency injection</button>: in tests the function is a fake that never starts anything.) The header comment of the runner is worth reading as it stands: <em>"the command line is fixed: this program (node), the CLI file, and a validated UUID. No shell is involved, so nothing a user typed can become part of a command."</em></p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/prepare/runner.ts:92-121">const spawnOptions: SpawnOptions = { shell: false, stdio: ['ignore', 'ignore', 'pipe'], env: options.env ?? process.env, windowsHide: true }; // @1
+// ...
+  child = spawnFn(process.execPath, args, spawnOptions); // @2
+// ...
+const timer = setTimeout(() =&gt; { // @3
+  timedOut = true;
+  child.kill('SIGTERM');
+  setTimeout(() =&gt; child.kill('SIGKILL'), 5_000).unref(); // @4
+}, timeouts[step]);
+
+child.stderr?.on('data', (chunk: Buffer) =&gt; {
+  stderr = (stderr + chunk.toString('utf8')).slice(-MAX_CAPTURE); // @5
+});
+child.on('error', () =&gt; finish({ exitCode: null, timedOut, errorLine: null }));
+child.on('close', (code) =&gt; finish({ exitCode: code, timedOut, errorLine: lastErrorLine(stderr) })); // @6</pre>
+      <ol class="code-notes">
+        <li><strong><code>shell: false</code>, and three pipes.</strong> With no shell, the id cannot be turned into extra commands (the classic "command injection"). Input and output are ignored; only the error stream is captured. The child gets the server's environment, so it finds the same keys, but nothing is printed anywhere.</li>
+        <li><strong><code>spawn(process.execPath, args, options)</code>.</strong> <code>process.execPath</code> is the exact Node program already running, so no search of the system's path is needed. <code>args</code> is a list: the CLI file, then the id. A list is never re-interpreted, unlike one long string.</li>
+        <li><strong>A timer, for a hung child.</strong> Ingest gets five minutes, extract twenty (both can be changed in the settings). When it fires, <code>timedOut</code> is set and the child is asked to stop.</li>
+        <li><strong>Ask politely, then insist.</strong> <code>SIGTERM</code> lets a program tidy up. Five seconds later <code>SIGKILL</code> ends it for certain. <code>.unref()</code> means this little timer will never keep the server alive by itself.</li>
+        <li><strong>Only the last 8,000 characters of error output are kept,</strong> so a chatty child cannot use up the server's memory.</li>
+        <li><strong>The result is a plain object, never an exception:</strong> the exit code, whether it timed out, and one safe line of error text. A process that could not even start resolves the same way, with a <code>null</code> exit code.</li>
+      </ol>
+      <p>Before this, the function re-checks the id with <code>parseOpportunityId</code>, even though the route already did. A function that starts processes should not depend on its callers having been careful.</p>
+
+      <h3 id="error-line">What about the child's error message?</h3>
+      <p>When a child fails, it prints an explanation to its error stream. The server must not show raw process output to a visitor: it might contain a path, a header or a snippet of a response. So it takes exactly one line, and only if it has the right shape:</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/prepare/runner.ts:57-64">function lastErrorLine(text: string): string | null {
+  const lines = text.split('\n').map((l) =&gt; l.trim());
+  for (let i = lines.length - 1; i &gt;= 0; i--) {
+    const match = /^Error: (.{1,300})$/.exec(lines[i]); // @1
+    if (match) return match[1];
+  }
+  return null;
+}</pre>
+      <ol class="code-notes">
+        <li><strong>The line must start with <code>Error: </code> and be 1 to 300 characters.</strong> The command-line programs write their errors in this form, and their messages are written to be safe to show (no keys, headers or signed links). Anything else in the output, such as a stack trace, is dropped. The search goes from the last line backwards, because the final error is the one that matters.</li>
+      </ol>
+
+      <h2 id="exit-codes">5. Exit codes: how a step says how it went</h2>
+      <p>A command-line program ends with a number. By convention <code>0</code> is success. The two commands here use a few more, and each is written down in the comment at the top of its file:</p>
+      <table class="plain">
+        <thead><tr><th>Command</th><th>Code</th><th>Meaning</th></tr></thead>
+        <tbody>
+          <tr><td>ingest</td><td><code>0</code></td><td>The documents were downloaded and at least one was read.</td></tr>
+          <tr><td>ingest</td><td><code>2</code></td><td>A hard failure (an invalid id, a rejected key, an opportunity that was not found, retries used up, or a damaged package).</td></tr>
+          <tr><td>ingest</td><td><code>3</code></td><td>A package was written but <strong>nothing could be read</strong> (coverage "none").</td></tr>
+          <tr><td>extract</td><td><code>0</code></td><td>Requirements were extracted from every batch of text.</td></tr>
+          <tr><td>extract</td><td><code>2</code></td><td>A hard failure.</td></tr>
+          <tr><td>extract</td><td><code>3</code></td><td>Written, but <strong>partial</strong>: at least one batch failed.</td></tr>
+          <tr><td>extract</td><td><code>4</code></td><td>There is no parsed notice (NOFO or amendment) in the package, so there is nothing to extract from.</td></tr>
+        </tbody>
+      </table>
+      <p>Now the function that turns these into a status. Read it as a list of "what could go wrong, and what do we tell the person":</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/prepare/manager.ts:176-201">private async execute(job: PrepareState): Promise&lt;void&gt; {
+  const id = job.opportunityId;
+  try {
+    const ingest = await this.deps.run('ingest', id);
+    if (ingest.timedOut) return this.fail(job, 'ingest', null, MESSAGES.timeout); // @1
+    if (ingest.exitCode === 3) return this.fail(job, 'ingest', null, MESSAGES.noDocuments); // @2
+    if (ingest.exitCode !== 0) return this.fail(job, 'ingest', ingest, MESSAGES.generic);
+
+    job.status = 'extracting'; // @3
+    job.message = MESSAGES.extracting;
+    const extract = await this.deps.run('extract', id);
+    if (extract.timedOut) return this.fail(job, 'extract', null, MESSAGES.timeout);
+    // Exit 4 means the package has no parsed notice (NOFO or amendment): say so plainly, not with the developer message.
+    if (extract.exitCode === 4) return this.fail(job, 'extract', null, MESSAGES.noNotice); // @4
+    // Exit 3 means "written but partial": the requirements exist, so it is judged from what is on disk below.
+    if (extract.exitCode !== 0 &amp;&amp; extract.exitCode !== 3) return this.fail(job, 'extract', extract, MESSAGES.generic); // @5
+
+    const info = await this.prepared(id); // @6
+    if (!info) return this.fail(job, 'extract', null, MESSAGES.generic);
+    Object.assign(job, this.readyState(id, info, job), { finishedAt: this.now().toISOString() });
+    logger.info(`Prepared opportunity ${id}: ${info.total} requirements${info.partial ? ' (partial)' : ''}`);
+  } catch {
+    this.fail(job, job.status === 'extracting' ? 'extract' : 'ingest', null, MESSAGES.generic);
+  } finally { // @7
+    if (this.current === id) this.current = null;
+  }</pre>
+      <ol class="code-notes">
+        <li><strong>A timeout shows its own sentence.</strong> Not the raw process output, because there is none worth showing.</li>
+        <li><strong>Exit 3 from ingest is its own story:</strong> "No document for this opportunity could be read". Any other non-zero code shows the child's one safe error line, or a generic sentence if there is none.</li>
+        <li><strong>Ingest worked, so the status moves on</strong> to <code>extracting</code>. Everything the page shows during the slow step comes from this one assignment.</li>
+        <li><strong>Exit 4 is explained in plain words</strong> (the notice may not be published yet), not with a developer message.</li>
+        <li><strong>Exit 3 from extract is <em>not</em> a failure.</strong> Requirements exist but are incomplete. The code lets both 0 and 3 through and decides below, from the disk.</li>
+        <li><strong>Trust the files, not the number.</strong> <code>prepared()</code> reads the requirements file. If it is empty or missing, even a "success" exit becomes a failure. If it says "partial", the job is ready with <code>partial: true</code>, and the page says some requirements may be missing.</li>
+        <li><strong><code>finally</code> always releases the lock,</strong> whether the job succeeded, failed or threw. Without this line, one crash would leave every later request answering "busy" until the server restarted.</li>
+      </ol>
+      <p>Open <button class="shape" data-shape="prepare-outcomes">the seven cases</button> as a table. A test runs each one through the real manager with a fake runner, so the table cannot drift from the code.</p>
+
+      <h2 id="status">6. The status the page reads</h2>
+      <p>Everything the page learns about a job comes from one small object, <button class="shape" data-shape="prepare-state">the prepare status</button>. Five values of <code>status</code> are possible:</p>
+      <table class="plain">
+        <thead><tr><th>Status</th><th>Meaning</th><th>Does the page keep asking?</th></tr></thead>
+        <tbody>
+          <tr><td><code>idle</code></td><td>Nothing is running and nothing is on disk. For a job the page was following, this means the server restarted and lost it.</td><td>No. The page offers to try again.</td></tr>
+          <tr><td><code>ingesting</code></td><td>The first child is downloading and reading the documents.</td><td>Yes</td></tr>
+          <tr><td><code>extracting</code></td><td>The second child is asking the model to extract requirements.</td><td>Yes</td></tr>
+          <tr><td><code>ready</code></td><td>Requirements are on disk. The opportunity now appears in the Assess selector.</td><td>No</td></tr>
+          <tr><td><code>failed</code></td><td>A step failed. <code>failedStep</code> and a safe <code>error</code> say which and why.</td><td>No. The page shows the reason and offers to try again.</td></tr>
+        </tbody>
+      </table>
+      <p>The jobs are kept <strong>only in memory</strong>. That is simple, and it has a consequence the code handles: after a restart the manager has forgotten every job, but "ready" is not stored in memory at all. It is worked out from the requirements file each time. So a finished opportunity is still ready after a restart, and only a job that was <em>in progress</em> is lost (the page shows it as <code>idle</code>).</p>
+
+      <h2 id="polling">7. The page polls</h2>
+      <p>The streaming lesson showed a long answer delivered as it happens. Prepare does not do that, and the reason is a good one to understand:</p>
+      <ul>
+        <li>A stream needs the <strong>request that started the work to stay open</strong> until it ends. For Prepare that could be twenty-five minutes, which many networks, proxies and hosting platforms will not allow.</li>
+        <li>If the page is closed or the connection drops, a stream is lost. A job that is stored on the server is not: open the page again and ask.</li>
+        <li>Prepare has no fine-grained progress to report. It has five states. Asking every three seconds is cheap and good enough.</li>
+      </ul>
+      <p>So the page uses <button class="term" data-term="polling">polling</button>: ask, wait, ask again. Here is the loop:</p>
+      <pre class="code" data-lang="js" data-source="public/js/discover.js:638-651">async function poll() {
+  if (!document.body.contains(box)) { stop(); return; } // @1
+  try {
+    var next = await request('/prepare/' + encodeURIComponent(item.opportunityId));
+    if (next.status === 'ready') { stop(); showReady(item, box, next); return; } // @2
+    if (next.status === 'failed') { stop(); showPrepareOffer(item, box, next.error || next.message); return; }
+    if (next.status === 'idle') { stop(); showPrepareOffer(item, box, 'The server lost track of this job (it may have restarted). You can try again.'); return; } // @3
+    showPrepareProgress(item, box, next, startedAt);
+  } catch (e) { // @4
+    // A hiccup while polling is not a failed job: keep trying.
+  }
+  timer = setTimeout(poll, pollMs()); // @5
+}
+timer = setTimeout(poll, pollMs());</pre>
+      <ol class="code-notes">
+        <li><strong>Stop if the card is gone.</strong> A new search replaces the cards. If this one is no longer on the page, the loop ends instead of asking forever.</li>
+        <li><strong>A final state stops the loop</strong> and shows the right screen. <code>failed</code> shows the safe reason from the server, with a way to try again.</li>
+        <li><strong>"Idle" is explained.</strong> A job the page knew about but the server does not means the server restarted.</li>
+        <li><strong>A network hiccup is not a failed job.</strong> The <code>catch</code> does nothing on purpose, and the loop carries on. The job is running on the server whatever happens to this one request.</li>
+        <li><strong>The next ask is scheduled with <code>setTimeout</code> after this one finishes,</strong> not <code>setInterval</code>. A slow answer therefore can never be overtaken by the next ask, and the three-second gap is measured from when the last answer arrived.</li>
+      </ol>
+      <p>Two small things around it. A separate one-second <code>setInterval</code> only updates the "elapsed" clock on screen, so the person sees time passing between polls. And if the page loads while a job for that listing is already running (after searching again, say), <code>resumePrepare</code> asks once and, if the job is running, joins it instead of offering to start another. In demo mode the delay shrinks to 250 milliseconds, because the scripted job is over in about a second and a half.</p>
+
+      <aside class="callout callout--try">
+        <p class="callout-title">Try it</p>
+        <p>With the server running and an opportunity id that Find grants has shown, watch a job the way the page does. Replace the id with a real one.</p>
+        <pre class="code" data-lang="bash" data-illustrative>curl -s http://localhost:3000/api/nofo/prepare/41eb2492-6242-49f8-89ae-17d15c068be4
+# {"success":true,"data":{"opportunityId":"41eb...","status":"idle", ...}}
+
+# the same commands the job runs, by hand
+yarn nofo:ingest  41eb2492-6242-49f8-89ae-17d15c068be4
+echo $?       # 0, 2 or 3: the exit code this lesson is about
+yarn nofo:extract 41eb2492-6242-49f8-89ae-17d15c068be4</pre>
+        <p>Try asking to prepare an id Find grants never showed (POST it to <code>/api/nofo/prepare</code>). You should get the "not in a recent search" answer with a 404, which is the allow-list doing its job.</p>
+      </aside>
+
+      <details class="deep-dive">
+        <summary>Deep dive: why not a queue, a database or a worker service?</summary>
+        <p>A production system for this would probably use a job queue and a database, so that jobs survive restarts and can run on several machines. GrantFlow does not, on purpose, and says so: its goal is a reliable demo, not a platform, and <code>CLAUDE.md</code> forbids adding a database without approval. The trade-offs are written down, not hidden: jobs live in one process's memory, there is one job at a time, and on a serverless host (Vercel) the Prepare button cannot run at all, because it needs child processes and a writable disk. For that case the app has a "Simulate preparing" setting that replays a job for opportunities that are already committed.</p>
+        <p>The pieces would still be recognizable if the app grew: the manager's <code>start</code> and <code>status</code> would stay, and only where the state lives and who runs the step would change.</p>
+      </details>
+      <details class="deep-dive">
+        <summary>Deep dive: what can still go wrong?</summary>
+        <ul>
+          <li><strong>The server restarts mid-job.</strong> The child may keep running, or may die with it. The page sees <code>idle</code> and offers to try again; the allow-list may also have been emptied, in which case the person searches once more first.</li>
+          <li><strong>The daily cap is memory too.</strong> A restart resets it. It limits cost in a normal day, not against someone who can restart the server.</li>
+          <li><strong>Two server instances.</strong> Each would have its own lock and counters. This is one of the reasons the feature is documented for a single long-running server only.</li>
+        </ul>
+      </details>
+
+      <details class="check">
+        <summary>Check your understanding: why is "already prepared" checked before the allow-list?</summary>
+        <p><em>Answer: if the requirements are already on disk, nothing will run, so nothing can be abused or spent, and a person who comes back the next day (after the allow-list has expired) should still be able to use an opportunity that is ready.</em></p>
+      </details>
+      <details class="check">
+        <summary>Check your understanding: what would happen if the <code>finally</code> block that clears <code>current</code> were missing?</summary>
+        <p><em>Answer: after any job that failed or threw, the lock would stay set, and every later request would be told another opportunity is being prepared, until the server restarted.</em></p>
+      </details>
+      <details class="check">
+        <summary>Check your understanding: the child exits with 0, but no requirements file exists. What status does the page see, and why?</summary>
+        <p><em>Answer: <code>failed</code>, with <code>failedStep</code> "extract" and the generic sentence. The manager trusts the files on disk, not the exit number, so a "success" that produced nothing is not reported as ready.</em></p>
+      </details>
+      <details class="check">
+        <summary>Check your understanding: why does the runner pass the id as one element of a list instead of building a command string?</summary>
+        <p><em>Answer: a list is handed to the program as separate arguments and is never parsed as a command, and there is no shell. A string with the id inside could carry extra commands. The id is also validated as a UUID before and again inside the runner.</em></p>
+      </details>
+
+      <h2 id="recap">Recap: data in, data out</h2>
+      <table class="plain">
+        <thead><tr><th></th><th>What</th></tr></thead>
+        <tbody>
+          <tr><td>In</td><td><code>POST /api/nofo/prepare</code> with <code>{ "opportunityId": "&lt;uuid&gt;" }</code>, then <code>GET /api/nofo/prepare/:id</code> every three seconds.</td></tr>
+          <tr><td>Steps</td><td>Validate, check keys, allow-list, one at a time, daily cap, record the job, start the ingest child, then the extract child, decide from exit codes and the files on disk.</td></tr>
+          <tr><td>Out</td><td><button class="shape" data-shape="prepare-state">The status object</button> in the usual envelope, and (on success) the package files under <code>data/opportunities/&lt;uuid&gt;/</code>.</td></tr>
+          <tr><td>Rules</td><td>Never run a shell. Never show raw process output. Trust the files, not the exit number. Always release the lock. Refuse by default.</td></tr>
+        </tbody>
+      </table>
+      <p>Where to look in the code: <code>src/nofo/prepare/manager.ts</code> (the safeguards and the job), <code>runner.ts</code> (the child process), <code>recent.ts</code> (the allow-list), <code>src/web/routes/nofo.ts</code> (the two routes), and <code>public/js/discover.js</code> (the polling). Their tests are <code>manager.test.ts</code>, <code>runner.test.ts</code>, <code>recent.test.ts</code> and <code>src/web/routes/nofo.prepare.test.ts</code>. What the child processes actually do is the next lesson, <a href="/learn/documents-to-requirements.html">Documents to requirements</a>.</p>
+    </main>
+  </div>
+  <script src="/vendor/highlightjs/highlight.min.js"></script>
+  <script src="/learn/learn-util.js"></script>
+  <script src="/learn/learn-pages.js"></script>
+  <script src="/learn/glossary-data.js"></script>
+  <script src="/learn/learn-shapes.js"></script>
+  <script src="/learn/learn.js"></script>
+  <script src="/js/floating-menu.js"></script>
+</body>
+</html>

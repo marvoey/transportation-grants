@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+  <link rel="icon" href="/favicon.ico?v=2" sizes="any">
+  <title>The security checklist · Learn how GrantFlow works</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/theme-afs.css">
+  <link rel="stylesheet" href="/css/floating-menu.css">
+  <link rel="stylesheet" href="/css/learn.css">
+</head>
+<body data-page="security">
+  <a class="skip-link" href="#content">Skip to the lesson</a>
+  <header class="learn-header" id="learnHeader"></header>
+  <div class="learn-layout">
+    <nav class="learn-sidebar" id="learnSidebar" aria-label="Lessons"></nav>
+    <main class="learn-article" id="content" tabindex="-1">
+      <noscript><p class="callout callout--warn">These lessons use JavaScript for the pop-up boxes, the code highlighting and the menu. Without it you can still read the text, but the pop-ups will not open. <a href="/learn/">Start page</a>.</p></noscript>
+
+      <p class="lesson-meta" data-lesson-meta></p>
+      <h1>The security checklist: every protection in one list</h1>
+      <p class="lesson-lead">Security in GrantFlow is not one feature. It is a habit that shows up in every lesson: <em>whatever crosses a boundary is untrusted until code has checked it.</em> This page collects every protection in one place, says which threat each one answers and where to find it in the code, and then is honest about what the app does <strong>not</strong> protect against.</p>
+
+      <aside class="callout callout--goal">
+        <p class="callout-title">In this lesson</p>
+        <ul>
+          <li>The <button class="term" data-term="trust-boundary">trust boundaries</button> in the app, and who is on the outside of each.</li>
+          <li>The whole list of protections, grouped by what they guard: secrets, requests, files, outgoing requests, programs, the model and the browser.</li>
+          <li>Seven protections read in the real code, each with the attack it stops.</li>
+          <li>The gaps the app knowingly has, and why saying so is part of security.</li>
+          <li>Questions to ask before you add a feature.</li>
+        </ul>
+        <p>Prerequisites: none are required to read it, but every row links to the lesson that explains it properly.</p>
+      </aside>
+
+      <h2 id="boundary">Where the trust boundaries are</h2>
+      <p>A security design starts by asking: <em>who could send this program something it did not expect?</em> In GrantFlow there are five outsiders, and each gets the same treatment, which is to <strong>check it, limit it, and never let it run as code</strong>:</p>
+      <table class="plain">
+        <thead><tr><th>Outsider</th><th>What it can send</th><th>What it could try</th></tr></thead>
+        <tbody>
+          <tr><td>The person (or anyone who finds the address)</td><td>Messages, ids, any HTTP request at all</td><td>Break out of a field, read other files, run up the model bill, crash the server</td></tr>
+          <tr><td>The page itself</td><td>Facts, answers and statuses sent back each turn</td><td>Be edited in the developer tools to claim things the person never said</td></tr>
+          <tr><td>The grants API and the websites it points to</td><td>Opportunity data, file addresses, files</td><td>Send a huge file, redirect to an internal address, name a file <code>../../x</code></td></tr>
+          <tr><td>The documents themselves</td><td>PDF, web and Word text</td><td>Hide instructions in the text, pretend to be another file type</td></tr>
+          <tr><td>The language model</td><td>Text that looks like an answer</td><td>Invent a quote, a number or a recommendation, or return something that is not JSON</td></tr>
+        </tbody>
+      </table>
+      <p>That is the idea of a <button class="term" data-term="trust-boundary">trust boundary</button>: a line where data from a less trusted side enters a more trusted side. Every protection below sits on one of these lines.</p>
+
+      <h2 id="list">The list</h2>
+      <p>Read it as a map. Each row names the threat, the protection and where it lives. Click through to the lesson when you want the reasoning.</p>
+      <table class="plain">
+        <thead><tr><th>Guards</th><th>Threat</th><th>Protection</th><th>Where</th></tr></thead>
+        <tbody>
+          <tr><td rowspan="3">Secrets</td><td>A key leaks into git, a log, a URL or an error</td><td>Keys live only in <code>.env</code> (git-ignored), are read on the server, and are never put in messages, URLs or manifests</td><td><code>.gitignore</code>, <code>src/config/config.ts</code>; <a href="/learn/calling-an-api.html#keys">keys</a></td></tr>
+          <tr><td>A key is sent to the wrong host</td><td>The client refuses any host other than its own; the downloader sends a key to one named host only</td><td><code>simpler/client.ts</code>, <code>acquire/download.ts</code></td></tr>
+          <tr><td>The browser can read a key</td><td>Every call to the grants API and the model is made by the server; the page only calls <code>/api/nofo</code></td><td>the whole design; <a href="/learn/data-flow.html">journey</a></td></tr>
+          <tr><td rowspan="6">Requests to the server</td><td>Malformed or hostile input</td><td>A <button class="term" data-term="zod">Zod</button> schema for every body, a UUID check for every id, a pattern for every document id, page and section</td><td><code>routes/nofo.ts</code>, <code>schemas.ts</code>; <a href="/learn/http-and-express.html#validation">validation</a></td></tr>
+          <tr><td>Someone runs up the bill or floods the server</td><td>A separate <button class="term" data-term="rate-limit">rate limit</button> for reads, Find grants, Assess and Prepare</td><td><code>routes/nofo.ts</code>; <a href="/learn/http-and-express.html#limits">limits</a></td></tr>
+          <tr><td>A bad body crashes a route</td><td><code>asyncHandler</code> passes every error to one handler; the body of invalid JSON is never echoed or logged</td><td><code>middleware/error-handler.ts</code>; <a href="/learn/http-and-express.html#errors">errors</a></td></tr>
+          <tr><td>An error message reveals internals</td><td>Errors the app made are safe sentences; anything else becomes "An unexpected error occurred"</td><td><code>error-handler.ts</code>; <a href="/learn/calling-an-api.html#errors">safe errors</a></td></tr>
+          <tr><td>Personal text ends up in logs</td><td>The request log has the method and path only; message text and project facts are not logged</td><td><code>api-server.ts</code>, <code>CLAUDE.md</code> rule</td></tr>
+          <tr><td>A private answer is cached</td><td><code>Cache-Control: no-store</code> on the JSON routes</td><td><code>routes/nofo.ts</code></td></tr>
+          <tr><td rowspan="5">Files and paths</td><td>A name or id reaches outside the data folder</td><td>Ids validated, then every path checked to stay inside the package folder</td><td><code>store.ts</code></td></tr>
+          <tr><td>A file pretends to be something else</td><td>The type is decided from the file's bytes, not its name or declared type</td><td><code>acquire/sniff.ts</code>; <a href="/learn/documents-to-requirements.html#sniff">sniffing</a></td></tr>
+          <tr><td>A download name is hostile</td><td>Storage names and ids are made by the server; names from outside are for display only</td><td><code>ingest/</code>, <code>store.ts</code></td></tr>
+          <tr><td>A half-written file is read as complete</td><td><button class="term" data-term="atomic-write">Atomic writes</button> (a temporary file, then a rename)</td><td><code>store.ts</code>; <a href="/learn/documents-to-requirements.html#store">file store</a></td></tr>
+          <tr><td>A stored PDF runs something when opened</td><td>Served by id only, as <code>application/pdf</code>, never sniffed, with a sandboxing CSP</td><td><code>routes/nofo.ts</code></td></tr>
+          <tr><td rowspan="4">Requests the server makes</td><td>The server is tricked into calling an internal address (<button class="term" data-term="ssrf">SSRF</button>)</td><td>https only, no credentials in the address, no odd ports, no local or IP-address hosts, every redirect checked again</td><td><code>acquire/download.ts</code>; <a href="/learn/documents-to-requirements.html#download">downloading</a></td></tr>
+          <tr><td>A download never ends or is huge</td><td>A size cap that also counts streamed bytes, a time limit, a redirect limit</td><td><code>download.ts</code></td></tr>
+          <tr><td>A slow API holds the server</td><td>A timeout on every call, bounded retries with backoff</td><td><code>simpler/client.ts</code>; <a href="/learn/calling-an-api.html#timeouts">timeouts</a></td></tr>
+          <tr><td>A redirect carries the key elsewhere</td><td>Redirects are switched off for the API client (<code>redirect: 'manual'</code>)</td><td><code>client.ts</code>; <a href="/learn/calling-an-api.html#redirects">redirects</a></td></tr>
+          <tr><td rowspan="3">Programs the server runs</td><td>A command is built from outside text</td><td>A fixed command line, <code>shell: false</code>, the id validated as a UUID before and inside the runner</td><td><code>prepare/runner.ts</code>; <a href="/learn/prepare-jobs.html#child-process">child process</a></td></tr>
+          <tr><td>Anyone can start costly jobs</td><td>The id must have appeared in a recent search, one job at a time, a daily cap</td><td><code>prepare/manager.ts</code>, <code>recent.ts</code>; <a href="/learn/prepare-jobs.html#safeguards">safeguards</a></td></tr>
+          <tr><td>A job hangs or leaks its details</td><td>A time limit per step; only one safe sentence reaches the page; the lock is always released</td><td><code>manager.ts</code></td></tr>
+          <tr><td rowspan="6">The language model</td><td>Text from a person or document is read as instructions</td><td>Outside text goes in a tagged block, tag-like text inside it is neutralized, and the system prompt says to treat the block as data</td><td>the prompt builders; <a href="/learn/llm-basics.html#prompts">prompts</a></td></tr>
+          <tr><td>The model invents a fact or a quote</td><td>Code finds the quote word for word in the person's own words (never the assistant's) and checks every number is in it</td><td><code>assessment/facts.ts</code>, <code>citations.ts</code>; <a href="/learn/llm-basics.html#facts">facts</a></td></tr>
+          <tr><td>The model gives a verdict or a prediction</td><td>Reply-check rejects verdicts, recommendations, unseen numbers, links and markup; a template replaces a rejected reply</td><td><code>reply-check.ts</code>; <a href="/learn/llm-basics.html#words">words</a></td></tr>
+          <tr><td>The model returns something unusable</td><td>Structured outputs, then Zod; refusal, cut-off and junk degrade to a visible warning</td><td><code>llm.ts</code>; <a href="/learn/llm-basics.html#fallback">fallback</a></td></tr>
+          <tr><td>A model reading is shown as settled</td><td>Model interpretations are always <button class="term" data-term="provisional">provisional</button>; the findings and advice are written by code; every reply is labelled with who wrote it</td><td><code>assessment/</code>; <a href="/learn/assess.html#status">status</a></td></tr>
+          <tr><td>Cost runs away</td><td>Token limits on every call, a cache of readings, rate limits in front of every route that calls the model</td><td><code>llm.ts</code>, <code>routes/nofo.ts</code></td></tr>
+          <tr><td rowspan="5">The browser</td><td>Outside text runs as code (<button class="term" data-term="xss">XSS</button>)</td><td>Everything is shown with <code>textContent</code>; markup is never built from strings</td><td><code>public/js/*</code>; <a href="/learn/the-browser.html#dom">building safely</a></td></tr>
+          <tr><td>A link points at a script</td><td>Only <code>http(s)</code> addresses become links, and they open with <code>noopener noreferrer</code></td><td><code>public/js/nofo.js</code></td></tr>
+          <tr><td>A page is tricked into loading something else</td><td>A strict <button class="term" data-term="csp">CSP</button> on the lessons and the documentation pages; a test fails if a lesson uses an inline script or handler</td><td><code>routes/docs.ts</code>, <code>learn.content.test.ts</code></td></tr>
+          <tr><td>The page claims things the person did not say</td><td>The server re-checks every fact the page sends back against the person's own words</td><td><code>assessment/facts.ts</code>; <a href="/learn/assess.html#stateless">stateless</a></td></tr>
+          <tr><td>A replayed demo is mistaken for live data</td><td>A badge always says "recorded run, not live"; a request with no recording is refused, never sent on</td><td><code>demo-mode.js</code></td></tr>
+          <tr><td rowspan="3">Dependencies and project</td><td>A new package brings risk</td><td>Check the repository first, choose maintained packages, pin exact versions, tell the user before adding; <code>yarn.lock</code> is the only lockfile</td><td><code>CLAUDE.md</code></td></tr>
+          <tr><td>A vendored script is swapped</td><td>The highlighter is copied into <code>public/vendor</code> with its hash, and a test compares the hash</td><td><code>learn.vendor.test.ts</code></td></tr>
+          <tr><td>Documentation shows code that has changed</td><td>A test compares every quoted snippet with the real file</td><td><code>learn.content.test.ts</code></td></tr>
+        </tbody>
+      </table>
+
+      <details class="check">
+        <summary>Check your understanding: pick one row and say which outsider it answers.</summary>
+        <p><em>Any row works, and it is the habit to build. For example, "the model invents a quote" is the model boundary: code finds the quote in the person's words, so an invented one has nothing to match and the fact is dropped.</em></p>
+      </details>
+
+      <h2 id="secrets">1. Secrets: the key stays on the server</h2>
+      <p>There are two keys: one for the grants API and one for the model. Three rules protect them. They live in <code>.env</code>, which git ignores. They are sent only to the host they belong to. And they never appear in a message, a URL, a manifest or a log. Here is the rule about hosts in the API client:</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/simpler/client.ts:118-135">if (url.host !== this.baseUrl.host || url.protocol !== 'https:') { // @1
+  // Defense in depth: callers only build paths from validated IDs.
+  throw new SimplerApiError('bad_request', 'Refusing to send credentials to a different host.');
+}
+// ...
+    response = await this.fetchImpl(url, {
+      method,
+      headers:
+        body === undefined
+          ? { 'X-API-Key': this.apiKey, Accept: 'application/json' } // @2
+          : { 'X-API-Key': this.apiKey, Accept: 'application/json', 'Content-Type': 'application/json' },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      redirect: 'manual', // @3
+      signal: AbortSignal.timeout(this.timeoutMs), // @4
+    });</pre>
+      <ol class="code-notes">
+        <li><strong>The client refuses to send the key to any other host or over plain http.</strong> The comment calls it "defense in depth": callers already build paths from validated ids, and this is the second lock on the same door.</li>
+        <li>The key is a header, never part of the address, so it cannot show up in a URL that gets logged or copied.</li>
+        <li><strong>Redirects are not followed.</strong> A redirect is a way to make the same request, headers and all, land somewhere else.</li>
+        <li><strong>A time limit</strong> so a slow server cannot hold a request forever.</li>
+      </ol>
+      <p>The downloader, which fetches files from many hosts, goes one step further. Its credentials are an object that names <em>one</em> host, and the header is added only while the request is on that host. If a redirect leads away, the key is not sent.</p>
+      <aside class="callout callout--warn">
+        <p class="callout-title">Common mistake</p>
+        <p>Putting a key in front-end code "because it is only a demo". Anything the page can read, every visitor can read, and so can anyone who opens the developer tools. This is why the page never calls the grants API or the model directly. It calls this app's own routes, and the server adds the key.</p>
+      </aside>
+
+      <h2 id="requests">2. Requests arriving at the server</h2>
+      <p>Every route does the same four things before any work: <strong>limit</strong>, <strong>validate</strong>, <strong>do the work</strong>, <strong>answer safely</strong>. The limit is a small function, built once per kind of route:</p>
+      <pre class="code" data-lang="ts" data-source="src/web/routes/nofo.ts:74-82">function limiter(limit: number, windowMs: number, message: string) {
+  return rateLimit({
+    windowMs,
+    limit, // @1
+    standardHeaders: true, // @2
+    legacyHeaders: false,
+    message: { success: false, error: message, code: 'RATE_LIMIT_EXCEEDED', retryable: true }, // @3
+  });
+}</pre>
+      <ol class="code-notes">
+        <li><strong>At most this many requests per window.</strong> The numbers differ by route: a read is cheap, an assessment calls a model, and Prepare starts a download and a long job.</li>
+        <li>Standard headers tell a well-behaved caller how long to wait. The old non-standard ones are turned off.</li>
+        <li>The refusal uses the app's own envelope with <code>retryable: true</code>, so the page can say "try again in a moment" and not "something broke".</li>
+      </ol>
+      <p>The error handler has a second job: making sure a failure never leaks. Look at what it does for a body that is not valid JSON:</p>
+      <pre class="code" data-lang="ts" data-source="src/web/middleware/error-handler.ts:58-64">// express.json() could not read the body (it is not valid JSON): the caller's mistake, so 400. The error object carries // @1
+// the raw body, which may hold what a person typed, so it is neither logged nor echoed.
+if (err.type === 'entity.parse.failed') {
+  logger.warn(`API error on ${req.method} ${req.path}: the request body was not valid JSON`); // @2
+  res.status(400).json(errorResponse('The request is not valid.', 'VALIDATION_ERROR', false)); // @3
+  return;
+}</pre>
+      <ol class="code-notes">
+        <li>The comment says why: the error object contains the raw body, which may be what a person typed.</li>
+        <li>So the log line says only that the body was not valid JSON.</li>
+        <li>And the answer is a short generic sentence with a 400, since it is the caller's mistake, not the server's.</li>
+      </ol>
+      <p>Anything the handler does not recognise becomes the same fixed sentence with a 500. The real error goes to the log, never to the caller. The details of the pieces (middleware order, the envelope, status codes) are in <a href="/learn/http-and-express.html">HTTP and Express</a>.</p>
+
+      <h2 id="files">3. Files and paths</h2>
+      <p>The app stores everything as files under <code>data/opportunities/&lt;uuid&gt;/</code>. The folder name comes from a validated id, and every file name inside is made by the server. As a last line of defence, every path is checked once more before it is used:</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/store.ts:60-66">private within(base: string, ...parts: string[]): string {
+  const full = resolve(base, ...parts); // @1
+  if (full !== base &amp;&amp; !full.startsWith(base + sep)) { // @2
+    throw new PackageCorruptError('Path escapes the package directory.'); // @3
+  }
+  return full;
+}</pre>
+      <ol class="code-notes">
+        <li><code>resolve</code> turns the parts into one absolute path, <em>following any <code>..</code> segments</em>.</li>
+        <li><strong>The result must be the folder itself or start with the folder plus a separator.</strong> The separator matters: without it, <code>/data/abc</code> would wrongly accept <code>/data/abcd</code>.</li>
+        <li>If not, the store throws instead of touching the file. This attack is called <button class="term" data-term="path-traversal">path traversal</button>.</li>
+      </ol>
+      <p>When a stored PDF is shown back to the person, it takes the same care in the other direction. The route accepts only ids that match fixed patterns, and sends the bytes with headers that make the browser treat them as an inert document:</p>
+      <pre class="code" data-lang="ts" data-source="src/web/routes/nofo.ts:252-260">res.set({
+  'Content-Type': 'application/pdf', // @1
+  'Content-Length': String(bytes.length),
+  'X-Content-Type-Options': 'nosniff', // @2
+  'Content-Disposition': `inline; filename="${fileName}"`, // @3
+  'Cross-Origin-Resource-Policy': 'same-origin', // @4
+  'Content-Security-Policy': "default-src 'none'; sandbox", // @5
+  'Cache-Control': 'private, max-age=300',
+});</pre>
+      <ol class="code-notes">
+        <li>The type is fixed to PDF. The browser is not asked to guess.</li>
+        <li><code>nosniff</code> stops the browser from deciding the bytes are something else.</li>
+        <li>The file name is the one the server made, not one from the download.</li>
+        <li>Other sites may not embed or read it.</li>
+        <li>A CSP of <code>default-src 'none'; sandbox</code>: even if the file were not a harmless PDF, it could load nothing and run nothing.</li>
+      </ol>
+
+      <h2 id="fetching">4. Requests the server makes</h2>
+      <p>The downloader fetches files from addresses that came from an outside API. If it trusted those addresses, an attacker who could change one would make the server call things only the server can reach, such as an internal service or a cloud metadata address. This is <button class="term" data-term="ssrf">server-side request forgery</button>. The guard is a function that says no to everything except an ordinary public https address:</p>
+      <pre class="code" data-lang="ts" data-source="src/nofo/acquire/download.ts:51-75">export function assertSafeUrl(url: URL): void {
+  if (url.protocol !== 'https:') { // @1
+    throw new DownloadError('not_https', 'Only https downloads are allowed.');
+  }
+  if (url.username || url.password) { // @2
+    throw new DownloadError('blocked_host', 'URLs with embedded credentials are not allowed.');
+  }
+  if (url.port &amp;&amp; url.port !== '443') { // @3
+    throw new DownloadError('blocked_host', 'Non-standard ports are not allowed.');
+  }
+  const host = url.hostname.toLowerCase();
+  if ( // @4
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    IPV4_LITERAL.test(host) || // @5
+    host.includes(':') ||
+    host.startsWith('[') ||
+    /^\d+$/.test(host) ||
+    host.startsWith('0x')
+  ) {
+    throw new DownloadError('blocked_host', 'Downloads from local, internal or IP-literal hosts are not allowed.');
+  }
+}</pre>
+      <ol class="code-notes">
+        <li><strong>https only.</strong> Not <code>file:</code>, not <code>ftp:</code>, not plain http.</li>
+        <li>No <code>user:password@</code> in the address, which is a way to smuggle credentials or confuse a host check.</li>
+        <li>Only the normal port. A custom port is how internal services usually answer.</li>
+        <li><strong>A list of names that mean "this machine or this network"</strong>: <code>localhost</code>, <code>.local</code>, <code>.internal</code>.</li>
+        <li><strong>Raw IP addresses are refused,</strong> in every spelling the list covers (dotted numbers, plain digits, <code>0x</code> hex, anything with a colon). A public document has a name.</li>
+      </ol>
+      <p>This runs again for <em>every redirect</em>, because a redirect is just another address from outside. Size, time and redirect count are capped as well. One limitation is written in the function's own comment and is worth repeating here: <strong>DNS rebinding is not mitigated</strong> (a name that looks public at check time could resolve to an internal address later). The comment explains why that was judged acceptable: downloads are started by the operator and never take addresses from end users. Knowing what a guard does <em>not</em> cover is part of using it correctly.</p>
+
+      <h2 id="processes">5. Programs the server runs</h2>
+      <p>Preparing an opportunity starts two other programs. The rule is that <strong>nothing from outside is ever part of a command</strong>: the command line is a fixed program, a fixed file and a validated UUID, with <code>shell: false</code>, so there is no shell to interpret anything. The three safeguards in front of it (a recent-search allow-list, one job at a time, a daily cap) keep the feature from being used as a free way to spend money. All of it is in <a href="/learn/prepare-jobs.html">Preparing an opportunity</a>. Two honest notes on the child: it inherits the server's environment, because it needs the keys to do its work, and its standard output is discarded. Only a safe, fixed sentence ever reaches the page, never raw process output.</p>
+
+      <h2 id="model">6. The language model</h2>
+      <p>A model is a particularly awkward outsider: it is useful, it is fluent, and it can be wrong or be steered by the text it reads. The design assumes that. The pieces are in <a href="/learn/llm-basics.html">Using a language model safely</a>, and in one sentence each:</p>
+      <ul>
+        <li><strong>Outside text is data.</strong> It goes inside a tagged block. Text that looks like the block's own tags is altered so it cannot close it early. The system prompt says everything inside is data and never an instruction.</li>
+        <li><strong>The model proposes. Code decides.</strong> A fact is kept only if its quote is found, word for word, in what the <em>person</em> said, and a number only if it is in that quote. A requirement is kept only if its quote is found in the document it names.</li>
+        <li><strong>Words are checked too.</strong> The reply is rejected if it holds a number nobody gave it, a verdict (such as "you are eligible"), a prediction, a recommendation, markup or a link.</li>
+        <li><strong>A failure is visible and safe.</strong> A rejected reply is replaced by a template, and the page says who wrote what.</li>
+        <li><strong>Nothing is presented as settled.</strong> Readings by the model are provisional. The findings and advice come from code.</li>
+      </ul>
+      <p>Prompt injection can never be removed completely, because a model reads instructions and data the same way. The design therefore does not rely on the model behaving. It <em>limits what a misbehaving model can do</em>: the worst case is a fact or reply that fails its check and is thrown away.</p>
+      <aside class="callout callout--why">
+        <p class="callout-title">Why it matters</p>
+        <p>The most useful habit in this whole app is that second bullet. If a security rule can be broken by the model deciding to ignore it, it is a hope, not a rule. A check in code cannot be talked out of anything.</p>
+      </aside>
+
+      <h2 id="browser">7. The browser</h2>
+      <p>The page is the easiest place to get this wrong, because building HTML from strings is so natural. The rule is in the browser lesson: <code>textContent</code> for every string, from anyone. Two more small protections show how far the habit goes. When a source passage is opened, a link to the original file is added <em>only if it is a web address</em>:</p>
+      <pre class="code" data-lang="js" data-source="public/js/nofo.js:922-928">var safe = location.sourceUrl &amp;&amp; /^https?:\/\//i.test(location.sourceUrl) ? location.sourceUrl : null; // @1
+if (safe) {
+  var o = el('a', null, 'Official file on the funding portal'); // @2
+  o.href = safe;
+  o.target = '_blank';
+  o.rel = 'noopener noreferrer'; // @3
+  links.appendChild(o);</pre>
+      <ol class="code-notes">
+        <li>The address comes from the downloaded data, so it is outside text. Only <code>http://</code> or <code>https://</code> becomes a link. A <code>javascript:</code> address would run code when clicked, and the app's tests include exactly such an address to prove it is dropped.</li>
+        <li>The text of the link is fixed by the page, not taken from the data.</li>
+        <li><code>noopener noreferrer</code> stops the new tab from reaching back to this page or learning where it came from.</li>
+      </ol>
+      <p>The second is a header. The documentation pages and the learner pages carry a strict <button class="term" data-term="csp">Content-Security-Policy</button> that allows scripts, styles and images only from the site itself, so even a mistake in a page could not load something from elsewhere. The chat page itself does not have such a header. There, <code>textContent</code> is the defence, which is one more reason never to bend that rule.</p>
+
+      <h2 id="supply">8. Dependencies and the project's own habits</h2>
+      <p>Code you did not write is code you must trust. The project's rules (in <code>CLAUDE.md</code>) are practical: reuse what exists before adding anything, choose maintained packages, pin exact versions, tell the owner before adding one, and never override registry or credential settings to get an install through. <code>yarn.lock</code> is the only lockfile, so everyone installs the same versions. The syntax highlighter is the one browser dependency, and it is copied into <code>public/vendor/</code> with a recorded hash that a test compares, so a changed file fails the build. The same idea applies to the lessons themselves: a test compares each quoted snippet with the real file, so documentation cannot quietly drift from what the code does. Wrong documentation is a security problem too, because people trust it.</p>
+
+      <h2 id="gaps">What the app does not protect against</h2>
+      <p>A checklist that only lists strengths is marketing. These are the gaps the project knows about. Some are deliberate, since this is a demo built for a deadline and not a production platform. Others are rough edges that have not been fixed yet.</p>
+      <table class="plain">
+        <thead><tr><th>Gap</th><th>What it means</th><th>What a production version would do</th></tr></thead>
+        <tbody>
+          <tr><td>No login and no per-person limits</td><td>Anyone who can reach the server can use it. Rate limits count requests per caller address, in this process's memory, so a restart resets them and a shared address shares a limit.</td><td>Authentication, per-user quotas and a shared store for counters</td></tr>
+          <tr><td>CORS defaults to any origin</td><td>If <code>CORS_ORIGINS</code> is not set, any website's script may call the API from a visitor's browser. The app has no cookies or logins, so there is nothing for such a script to borrow, but the setting should be explicit when deployed.</td><td>Set <code>CORS_ORIGINS</code> to the real site</td></tr>
+          <tr><td>DNS rebinding in downloads</td><td>The address check is on the name, not on where it finally resolves.</td><td>Resolve the name first and check the address, or use an egress proxy</td></tr>
+          <tr><td>An oversized request body</td><td>The JSON parser has a default size limit, but its refusal is not specially handled, so a very large body ends as a generic 500 instead of a clear 413. It is refused, but with the wrong message.</td><td>Handle the parser's "too large" error with a 413</td></tr>
+          <tr><td>Jobs and counters in memory</td><td>A restart forgets running jobs, the allow-list and the daily cap. Two server copies would each have their own.</td><td>A queue and a database, as in the Prepare lesson</td></tr>
+          <tr><td>The chat page has no CSP header</td><td>Its safety rests on <code>textContent</code> being used every time.</td><td>Add a CSP and keep the habit</td></tr>
+          <tr><td>The model can still be wrong</td><td>Checks catch invented quotes and numbers and forbidden wording. They cannot prove that a correct-looking reading is right. This is why model readings are provisional and specialists review them.</td><td>The same, plus human review of anything that matters</td></tr>
+        </tbody>
+      </table>
+      <p>Writing this down is useful in itself. A reader who knows the gaps will not mistake the demo for a hardened service, and the next person knows what to do first.</p>
+
+      <h2 id="yours">Before you add a feature: ten questions</h2>
+      <ol>
+        <li>What does this feature accept from outside, and where does it first touch the code?</li>
+        <li>Is it validated with a schema, and does the schema say what is <em>allowed</em> rather than what is forbidden?</li>
+        <li>Could it make the server fetch an address, open a path or run a command from that input? If so, what is the allow-list?</li>
+        <li>What is the most it can cost, in money, time and memory, and what limits that?</li>
+        <li>Does any output contain input text? Is it set with <code>textContent</code> and never as markup?</li>
+        <li>If a model is involved: what does code check after it answers, and what shows if the check fails?</li>
+        <li>What does an error say, and could it reveal a key, a path, a body or a stack trace?</li>
+        <li>What does it log? Is any of that personal text?</li>
+        <li>Does a new package come with it? Who maintains it, and is the version pinned?</li>
+        <li>What does the feature <em>not</em> protect against, and where is that written down?</li>
+      </ol>
+
+      <details class="deep-dive">
+        <summary>Deep dive: defence in depth, in this app's own examples</summary>
+        <p>No single protection is trusted alone. A key reaching the wrong host is stopped by the client's host check <em>and</em> by validated paths <em>and</em> by manual redirects. A path leaving the data folder is stopped by the id pattern <em>and</em> by the <code>within</code> check. A command injection is stopped by the fixed argument list <em>and</em> by <code>shell: false</code> <em>and</em> by a UUID check before and inside the runner. If you find a protection that seems to repeat another, that is usually deliberate: the second one is for the day the first one is changed by someone who did not know why it was there.</p>
+      </details>
+      <details class="deep-dive">
+        <summary>Deep dive: security that tells the truth about uncertainty</summary>
+        <p>Several protections here are about <em>honesty</em> as much as attack: "unknown" is never a pass or a fail; provisional results are never shown as settled; the reply says who wrote it; a demo says it is a recording. A tool that gives a person advice about money can do harm by sounding more certain than it is, even when nothing is attacked. Treating false confidence as a vulnerability is a good habit.</p>
+      </details>
+
+      <details class="check">
+        <summary>Check your understanding: why does the path check in <code>store.ts</code> require the folder <em>plus a separator</em>?</summary>
+        <p><em>Answer: a plain "starts with" test would accept a sibling folder whose name begins the same way (<code>/data/abc</code> versus <code>/data/abcd</code>). Adding the separator makes the match mean "inside this folder".</em></p>
+      </details>
+      <details class="check">
+        <summary>Check your understanding: the model's reply says "You are eligible". Which protection acts, and what does the person see?</summary>
+        <p><em>Answer: reply-check rejects any verdict on the applicant. The reply is replaced by a code-written template, and the page labels it as written from a template, not by the model.</em></p>
+      </details>
+      <details class="check">
+        <summary>Check your understanding: a document lists its download address as <code>https://10.0.0.5/file.pdf</code>. What happens?</summary>
+        <p><em>Answer: the address guard refuses it, because raw IP addresses are not allowed, before any connection is made. The document is recorded as not acquired, and a safe message says so.</em></p>
+      </details>
+
+      <h2 id="recap">Recap: data in, data out</h2>
+      <table class="plain">
+        <thead><tr><th></th><th>What</th></tr></thead>
+        <tbody>
+          <tr><td>In</td><td>Everything from outside: requests, the page's state, API data, downloaded files, document text and the model's answers.</td></tr>
+          <tr><td>Steps</td><td>Limit, validate, constrain (paths, addresses, commands), check what the model proposed, and show everything as plain text.</td></tr>
+          <tr><td>Out</td><td>Safe sentences, labelled and provisional results, files served as inert documents, and logs without personal text.</td></tr>
+          <tr><td>Rules</td><td>Outside means untrusted. A check in code beats a request to the model. Fail safely and visibly. Say what is not covered.</td></tr>
+        </tbody>
+      </table>
+      <p>Where to look in the code: <code>src/web/api-server.ts</code> and <code>middleware/error-handler.ts</code> (the front door), <code>src/web/routes/nofo.ts</code> (limits, validation, headers), <code>src/nofo/simpler/client.ts</code> and <code>acquire/download.ts</code> (outgoing requests), <code>store.ts</code> (paths), <code>prepare/</code> (programs), <code>llm.ts</code>, <code>reply-check.ts</code> and <code>citations.ts</code> (the model), and <code>public/js/</code> (the page). The rules in words are in <code>CLAUDE.md</code> under "Evidence and safety rules", "Data and secrets" and "Coding standards". If you think you have found a security problem in the project itself, tell the project owner rather than posting the details publicly.</p>
+    </main>
+  </div>
+  <script src="/vendor/highlightjs/highlight.min.js"></script>
+  <script src="/learn/learn-util.js"></script>
+  <script src="/learn/learn-pages.js"></script>
+  <script src="/learn/glossary-data.js"></script>
+  <script src="/learn/learn-shapes.js"></script>
+  <script src="/learn/learn.js"></script>
+  <script src="/js/floating-menu.js"></script>
+</body>
+</html>
