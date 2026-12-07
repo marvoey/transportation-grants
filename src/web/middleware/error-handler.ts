@@ -55,6 +55,14 @@ export function errorHandler(
   res: Response,
   next: NextFunction
 ): void {
+  // express.json() could not read the body (it is not valid JSON): the caller's mistake, so 400. The error object carries
+  // the raw body, which may hold what a person typed, so it is neither logged nor echoed.
+  if (err.type === 'entity.parse.failed') {
+    logger.warn(`API error on ${req.method} ${req.path}: the request body was not valid JSON`);
+    res.status(400).json(errorResponse('The request is not valid.', 'VALIDATION_ERROR', false));
+    return;
+  }
+
   logger.error(`API error on ${req.method} ${req.path}:`, err);
 
   // Handle GrantServerError
