@@ -20,7 +20,7 @@ For each program there are two projects that **would apply**: one is missing **o
 Tips:
 
 - **Leave "Include closed and archived" unticked.** These are about open listings. Find grants lists every open U.S. DOT opportunity (about a dozen), best fit first, with listings that have no notice document last.
-- The CLI runs the same code: `npm run nofo:find -- "<description>"`.
+- The CLI runs the same code: `yarn nofo:find "<description>"`.
 - Searching is limited to 10 requests a minute by default.
 - Results change as listings open and close. The Wildlife Crossings Pilot Program closes **2026-11-16** and the Recalls and ITSE programs have questions and application dates in the next few months (see the fact sheets). The notes below are what I saw on **2026-11-11** against the live Simpler.Grants.gov data, not a promise.
 - Model reading varies a little between runs (for example which search words it picks), so a ranking can move by a place. Each description was run once, and the Washington and short Recalls ones several times.

@@ -8,13 +8,13 @@ The app uses a model in **twelve places** (twelve separate prompts). In every on
 
 | Where | Entry point | Model's job | Prompt version | What code does with it |
 |---|---|---|---|---|
-| **Extraction** (once per grant, offline) | `npm run nofo:extract -- <uuid>` | Reads the notice and proposes structured requirements, each with a verbatim quote | 4 | Checks every quote, page and number; drops what fails |
-| **Stage plan** (once per grant, offline) | `npm run nofo:stages -- <uuid>`, and after extraction | Reads all the requirements and proposes 2 to 3 conversation stages (title, reason, which requirements belong) | 1 | Validates ids, forces who-may-apply into stage 1, falls back to the default three stages |
+| **Extraction** (once per grant, offline) | `yarn nofo:extract <uuid>` | Reads the notice and proposes structured requirements, each with a verbatim quote | 4 | Checks every quote, page and number; drops what fails |
+| **Stage plan** (once per grant, offline) | `yarn nofo:stages <uuid>`, and after extraction | Reads all the requirements and proposes 2 to 3 conversation stages (title, reason, which requirements belong) | 1 | Validates ids, forces who-may-apply into stage 1, falls back to the default three stages |
 | **Find: profile** | `POST /api/nofo/discover` | Reads the applicant's description into a small profile (project types, applicant type, request, search words) | 1 | Every value needs a verbatim quote; the search filters and ranking are code |
 | **Find: explanation** | same | Writes a short plain-language note on what the search looked for | 1 | Checked text, or a template |
 | **Find: reply** | same | Writes the conversational message that introduces the list | 3 | Checked text (`reply-check.ts`), or a template |
 | **Find: project description** | `POST /api/nofo/project-description` | Joins what was said into one description to pre-fill Assess | none | Every number must already be in the applicant's words |
-| **Assess: facts** | `assessTurn` (`POST /api/nofo/assess`, `npm run nofo:assess`) | Reads the project facts the applicant stated | 2 | Each fact needs a verbatim quote from the applicant's own words |
+| **Assess: facts** | `assessTurn` (`POST /api/nofo/assess`, `yarn nofo:assess`) | Reads the project facts the applicant stated | 2 | Each fact needs a verbatim quote from the applicant's own words |
 | **Assess: answers** | same | Reads the applicant's answers to the detail questions | 4 | Quote verified; a number must be in the quote; only moves a requirement that is still unknown |
 | **Assess: interpretation** | same | Judges free-text conditions against the stated facts | 2 | Must name a fact it relied on; always provisional |
 | **Assess: detail questions** | same | Decides what kind of question fits a requirement (yes/no, choice, number, description) and words it | 2 | Checks wording and numbers; falls back to a yes/no template |
@@ -49,7 +49,7 @@ Document text and applicant messages are treated as untrusted data in every prom
 Four steps write words for a person to read: the Find explanation and reply, the Assess reply, and the example reply. The model cannot be proven right about words, so code limits what it may say, and the page labels the text as written by the language model and preliminary. A text passes only if it is plain, a bounded length and number of paragraphs, and has:
 
 - no links, markup or internal ids (requirement ids, finding or listing handles);
-- no dollar amount or other number that is not in the material the model was shown (the material is what code produced, never the notice for a reply), apart from small counts code supplies;
+- no dollar amount or other number that is not in the material the model was shown (the material is what code produced, never the notice for a reply), apart from small counts code supplies; a number written in words ("nine", "twenty") is held to the material like the same number in digits, except "one", which is also a pronoun;
 - no verdict on the applicant (eligible, ineligible, qualified, "cannot apply"), no prediction and no recommendation;
 - a question when one is due and none when it is not;
 - only findings or listings it was actually shown.
@@ -60,7 +60,7 @@ A text that fails any check is replaced by a template written from the same mate
 
 ## Ingestion (Milestone 2): no AI
 
-`npm run nofo:ingest -- <uuid>` needs only `SIMPLER_GRANTS_API_KEY`. No Anthropic key is used and no text leaves the machine for a model. Every decision below is deterministic and repeatable:
+`yarn nofo:ingest <uuid>` needs only `SIMPLER_GRANTS_API_KEY`. No Anthropic key is used and no text leaves the machine for a model. Every decision below is deterministic and repeatable:
 
 | Step | How it is done | Code |
 |---|---|---|
@@ -116,7 +116,7 @@ The output file records the model, prompt version, token usage, batch successes 
 
 ### Evaluation (no AI)
 
-`npm run nofo:eval -- <uuid>` compares the extracted requirements with a reference set in `data/fixtures/nofo-gold/` using code only. **Important limitation:** the current BUILD reference set was drafted by Claude from the ingested text and is marked `drafted_from_source_pending_human_review`. It is not human-verified, so the accuracy figures it produces measure agreement with an AI-drafted list, not with a person's judgment.
+`yarn nofo:eval <uuid>` compares the extracted requirements with a reference set in `data/fixtures/nofo-gold/` using code only. **Important limitation:** the current BUILD reference set was drafted by Claude from the ingested text and is marked `drafted_from_source_pending_human_review`. It is not human-verified, so the accuracy figures it produces measure agreement with an AI-drafted list, not with a person's judgment.
 
 ### Known behaviour to be aware of
 
@@ -127,7 +127,7 @@ The output file records the model, prompt version, token usage, batch successes 
 
 ## Find grants: a project description first (Milestone 6)
 
-Entry point: `POST /api/nofo/discover` (`src/nofo/discovery/service.ts`), also `npm run nofo:find -- "<description>"`. The applicant describes the project; the app builds Simpler.Grants.gov search filters and shows a short list of opportunities to consider. It is a starting point, not a recommendation or an eligibility decision.
+Entry point: `POST /api/nofo/discover` (`src/nofo/discovery/service.ts`), also `yarn nofo:find "<description>"`. The applicant describes the project; the app builds Simpler.Grants.gov search filters and shows a short list of opportunities to consider. It is a starting point, not a recommendation or an eligibility decision.
 
 ```
 applicant description
@@ -159,7 +159,7 @@ applicant description
 
 ## Assess: a staged consultation (Milestone 4, extended)
 
-Entry point: `assessTurn()` in `src/nofo/service.ts`, served at `POST /api/nofo/assess` (streamed progress) and as `npm run nofo:assess -- <uuid> --say "..."`. It is stateless: each call receives the conversation and the state the page keeps (facts, answers, questions just asked, the stage reached, earlier statuses) and returns the updated result. The server stores nothing. It reads only the saved `requirements.json` and `stages.json`; it never fetches or re-extracts the notice.
+Entry point: `assessTurn()` in `src/nofo/service.ts`, served at `POST /api/nofo/assess` (streamed progress) and as `yarn nofo:assess <uuid> --say "..."`. It is stateless: each call receives the conversation and the state the page keeps (facts, answers, questions just asked, the stage reached, earlier statuses) and returns the updated result. The server stores nothing. It reads only the saved `requirements.json` and `stages.json`; it never fetches or re-extracts the notice.
 
 The conversation is a consultation in at most three stages, at most one per message (who you are and whether the notice applies; whether the money works; whether you are ready, but planned per grant, see below), with at most ten questions in a stage. After the last stage, what is still open stays `unknown` and can be answered from the Answers drawer. The applicant can set questions aside ("I don't know yet"). Each turn says what changed since the last message (written by code from the statuses the page sends back), and the results lead with "where you stand" (written by code), not a requirement count.
 
@@ -191,7 +191,7 @@ applicant message
 
 ### Stage plan (AI, once per grant, offline)
 
-File: `src/nofo/assessment/stages.ts` (prompt version `1`); `npm run nofo:stages -- <uuid> [--refresh]`, and run automatically after extraction. Instead of the same three topics for every grant, the model reads **all of the notice's requirements** (id, title, category, topic, mandatory, "applies when", description cut to 200 characters) and the ten fixed question groups, and proposes 2 or 3 stages for this grant, each with a plain title, a one-sentence reason spoken to the applicant, and which requirements and question groups belong to it. It never sees the applicant.
+File: `src/nofo/assessment/stages.ts` (prompt version `1`); `yarn nofo:stages <uuid> [--refresh]`, and run automatically after extraction. Instead of the same three topics for every grant, the model reads **all of the notice's requirements** (id, title, category, topic, mandatory, "applies when", description cut to 200 characters) and the ten fixed question groups, and proposes 2 or 3 stages for this grant, each with a plain title, a one-sentence reason spoken to the applicant, and which requirements and question groups belong to it. It never sees the applicant.
 
 Code validates the plan: 2 or 3 stages; ids that are not in the notice are dropped; a repeated id keeps its first place; whatever the model leaves out is placed by the old static rule; titles and reasons pass the text checks; **every eligibility requirement and the "named in the notice" and "applicant" questions are forced into stage 1**; an unusable plan gives the default three stages. The plan is saved as `data/opportunities/<uuid>/stages.json` with the hash of the requirements it was made from (a changed requirements file makes it stale), and a person can review or edit it. **The web server only reads it**; a grant with no plan, or a stale one, uses the default three stages.
 
@@ -284,7 +284,7 @@ Applicants should not enter confidential or sensitive information. The server do
 - The model's order of stages is its judgment; code only guarantees that everything about who may apply comes first.
 - Code proves a quote exists and a number appears in it; it cannot prove the model understood the requirement. Replies and question wording cannot be proven true either, only held to the material.
 - Only documents listed by Simpler.Grants.gov (and any curated supplemental sources) were processed; FAQs and amendments published elsewhere may be missing.
-- Grants prepared before the stage plan existed use the default three stages until `npm run nofo:stages -- <uuid>` is run for them.
+- Grants prepared before the stage plan existed use the default three stages until `yarn nofo:stages <uuid>` is run for them.
 - Quality depends on how clearly the applicant describes the project.
 
 ## Where to look in the code

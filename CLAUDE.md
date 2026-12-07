@@ -3,8 +3,16 @@
 GrantFlow helps a state or local agency with a transportation project find federal funding worth
 a look, and understand what a specific funding notice (NOFO) means for them before they apply.
 The audit, architecture, risks and a record of every change are in `docs/NOFO_MVP_PLAN.md`; where a
-language model is used and how code checks it is in `docs/NOFO_AI_USAGE.md`; how to run and present
-the app is in `README.md` and `docs/NOFO_DEMO.md`. Keep the plan current when behavior changes.
+language model is used and how code checks it is in `docs/NOFO_AI_USAGE.md`; how to run the app is in
+`README.md`. Keep the plan current when behavior changes. Illustrated lessons for new developers are in
+`public/learn/` (served at `/learn/`).
+
+This project was recreated from the `transportation-grants` project, keeping only the web app (Find
+grants and Assess). The original MCP server, the SAM.gov pages, the presentation pages and the
+presenter windows stayed behind in that project and are not part of this one. There is no MCP server
+and no MCP dependency; the only server is the Express web app. Its HTTP routes are `/api/nofo/*` (Find
+grants, prepare, Assess, statistics, source pages) and `/docs`; there is no health-check route.
+`docs/NOFO_MVP_PLAN.md` is a historical record and still mentions them.
 
 ## Project objective
 The user is a state or local government agency with a transportation project. GrantFlow answers:
@@ -19,7 +27,7 @@ missing, and what should we investigate before applying? It has two connected fe
 - **Assess a project.** The user picks an opportunity whose documents have been prepared and describes
   the project. Assess is a consultation in three stages, at most one per message: who you are and
   whether the notice applies, whether the money works, whether you are ready by default, but the model
-  plans the stages for each grant (`npm run nofo:stages`, saved as stages.json, run automatically after
+  plans the stages for each grant (`yarn nofo:stages`, saved as stages.json, run automatically after
   extraction; code checks it, forces everything about who may apply into the first stage, and falls back
   to the three defaults) (at most 10 questions in a stage). After the last stage what is still open stays
   unknown and can be answered from the Answers drawer. Each turn says what changed since the last message
@@ -30,25 +38,25 @@ missing, and what should we investigate before applying? It has two connected fe
 - **No grant-specific code.** FY2026 BUILD and Wildlife Crossings are the integration-test grants.
   No grant is a hardcoded dependency.
 - Demo: a fictional city police department with a $15 million request, found and assessed against the
-  real ITSE notice (see `docs/GrantFlow_BigBuild_Live_App_Demo_Script.md`). The original FY2026 BUILD
-  case (a hypothetical Virginia DOT project) is a historical demonstration, not a claim of open funding.
+  real ITSE notice. The original FY2026 BUILD case (a hypothetical Virginia DOT project) is a historical
+  demonstration, not a claim of open funding.
 - Deadline: **2026-11-13**. Optimize for a reliable demo, not a production platform.
 - Core evidence chain: advisory conclusion → assessment finding → structured requirement →
   original source document.
 
 ## How it is built
 Entry points, in the order the data flows:
-1. Acquisition and ingestion: `npm run nofo:ingest -- <uuid>`. Fetch the opportunity and the official
+1. Acquisition and ingestion: `yarn nofo:ingest <uuid>`. Fetch the opportunity and the official
    attachments the API lists (and curated `supplemental.json` sources); ingest PDF, HTML and Word
    (.docx); register every other format honestly as unparsed.
-2. Requirements extraction: `npm run nofo:extract -- <uuid>`, `npm run nofo:eval -- <uuid>`. Structured,
+2. Requirements extraction: `yarn nofo:extract <uuid>`, `yarn nofo:eval <uuid>`. Structured,
    source-linked requirements (BUILD FAQs/checklists/amendments may be added as supplemental sources).
-3. Applicant assessment: `assessTurn` in `src/nofo/service.ts`; `npm run nofo:assess -- <uuid> --say "..."`.
+3. Applicant assessment: `assessTurn` in `src/nofo/service.ts`; `yarn nofo:assess <uuid> --say "..."`.
    Compare requirements against project facts the user gives in conversation, identify conflicts and
    missing information, ask targeted follow-up questions, and give a preliminary, evidence-backed
    assessment with verifiable citations.
-4. Browser front end on `chat.html` (Find grants and Assess tabs), the demo mode, and the presenter window.
-5. Find grants: `npm run nofo:find -- "<description>"`, `POST /api/nofo/discover`,
+4. Browser front end on `chat.html` (Find grants and Assess tabs) and the demo mode replay.
+5. Find grants: `yarn nofo:find "<description>"`, `POST /api/nofo/discover`,
    `POST /api/nofo/prepare`. Filter rules: hard-filter only on
    reliable fields (DOT agency, status, project-term query); applicant type, award size, cost
    sharing and funding category are scored in code, not filtered, because upstream metadata is
@@ -62,7 +70,11 @@ Entry points, in the order the data flows:
    and replaced by a code template if they fail the checks (`src/nofo/reply-check.ts`).
 
 ## Technology constraints
-- Preserve TypeScript, Node.js, Express, the Anthropic SDK, Zod and Vitest.
+- Preserve TypeScript, Node.js, Express, the Anthropic SDK, Zod and Vitest. Zod is version 4 (`import { z } from 'zod'`;
+  `.strict()` and `.passthrough()` still work); Vitest is 5 and needs `vite` installed next to it. Node 22.13 or newer is required (`pdfjs-dist`).
+- The package manager is **Yarn 4** (`packageManager` in `package.json`, `nodeLinker: node-modules` in
+  `.yarnrc.yml`). `yarn.lock` is the only lockfile: never add a `package-lock.json`. Run scripts as
+  `yarn <script> <args>` (no `--` needed).
 - Reuse the existing Anthropic client, route/error-handler patterns and `chat.html`.
 - Zod validates all structured LLM output and everything read from disk or an API.
 - Persist opportunity data as local files and JSON under `data/opportunities/<uuid>/`.
@@ -73,10 +85,8 @@ Entry points, in the order the data flows:
   server process. The web "prepare" route runs the ingest and extract CLIs as
   child processes with a fixed argv and no shell.
 - New dependencies: check the repo first, choose maintained packages, pin exact versions, and
-  tell the user before adding them. Never override the user's npm credentials or registry
+  tell the user before adding them. Never override the user's package-manager credentials or registry
   settings to get an install through; ask instead.
-- The original MCP server and SAM.gov pages (`src/mcp`, `src/tools`, `src/clients`) are kept as they are.
-  Do not rewrite or break unrelated existing functionality.
 
 ## Out of scope
 - Grant triage or ranking by competitiveness; a general-purpose discovery platform. The Find grants
@@ -86,8 +96,8 @@ Entry points, in the order the data flows:
 - Complex autonomous multi-agent orchestration; production deployment architecture
 - OCR, arbitrary web crawling, spreadsheet/formula validation, a separate project-profile page
 - Ingestion refresh (`--refresh`) or arbitrary-URL ingestion from the web. The prepare
-  route accepts only a UUID that appeared in a recent discover result, runs one job at a time, and
-  is capped per day.
+  route accepts only a UUID that appeared in a recent discover result, runs one job at a time, and is
+  capped per day.
 
 ## Working rules
 - **Work on one thing at a time, and only what the user asks for.** Never start the next piece unasked.
@@ -120,7 +130,7 @@ Entry points, in the order the data flows:
   the advisory (headline and next steps) are written by code, never by a model. The conversational reply
   that opens an Assess turn is the one model-written piece, and it is kept separate: the model is shown only
   what code has already checked (the stated facts, the findings with their status, the questions), never the
-  notice; code rejects any text with a dollar amount or number not in that material, a verdict on the
+  notice; code rejects any text with a dollar amount or number (in digits or in words, except "one") not in that material, a verdict on the
   applicant (eligible, ineligible, qualified, cannot apply), a prediction or recommendation, markup, links or
   internal ids, a missing question when one is due, or findings it was not shown; a rejected reply is
   replaced by a code template (`src/nofo/reply-check.ts`, `src/nofo/assessment/reply.ts`). It is labelled
@@ -155,9 +165,14 @@ Entry points, in the order the data flows:
 
 ## Coding standards
 - Follow existing conventions: ES modules with `.js` import suffixes, strict TypeScript,
-  Zod + `validateParams`, `asyncHandler`, the `successResponse`/`errorResponse` envelope.
+  Zod, `asyncHandler`, the `successResponse`/`errorResponse` envelope.
 - Prefer extending existing services over new infrastructure. Avoid duplicate types.
 - Keep changes small and focused. No unrelated refactors.
+- **Learner pages quote real code.** A `data-source="path:from-to"` snippet or `data-schema` example in
+  `public/learn/*.html` must stay in step with the code it shows: `src/web/learn.content.test.ts` fails when
+  it does not. When you change quoted code, update the lesson (text, notes and line range) in the same
+  change. Learn pages follow the same rules as the app: no inline script or style, text set with
+  `textContent`. `public/vendor/highlightjs/` is generated by `yarn learn:vendor`; do not edit it by hand.
 - Treat API data, document text and user input as untrusted. In prompts, delimit it and never
   treat it as instructions. Validate model output in code.
 - LLM calls use structured outputs (`output_config.format`), not forced tool use, and send no sampling,
