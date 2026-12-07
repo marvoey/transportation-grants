@@ -1,4 +1,5 @@
 import { dollarAmountsIn } from './extraction/check-values.js';
+import { spelledNumbersIn } from './assessment/numbers.js';
 
 /**
  * The checks a model-written conversational reply must pass before it is shown (Assess and Find grants). The model writes
@@ -7,7 +8,8 @@ import { dollarAmountsIn } from './extraction/check-values.js';
  *
  *   - plain text of a bounded length, a few paragraphs, with no markup, links or lists;
  *   - no verdict on the applicant (eligible, qualified, disqualified, "you cannot apply", a prediction of an award);
- *   - every dollar amount and every other number in it is one that appears in the material;
+ *   - every dollar amount and every other number in it is one that appears in the material, whether it is written with
+ *     digits or in words ("nine" is held to the material like "9"; the word "one" is not, because it is also a pronoun);
  *   - no internal identifiers (requirement ids, finding handles);
  *   - a question mark when a question was due, and none when no question is open (the app cannot act on a rhetorical one).
  *
@@ -18,11 +20,16 @@ import { dollarAmountsIn } from './extraction/check-values.js';
 export interface ReplyMaterial {
   /** Every dollar amount in the material, in dollars. */
   amounts: number[];
-  /** Every other number written with digits in the material, as written (commas removed). */
+  /** Every other number in the material, as written with digits (commas removed) or as the value of a number word ("four" is "4"). */
   tokens: Set<string>;
 }
 
 const DOLLAR_EXPRESSION = /\$\s?\d[\d,]*(?:\.\d+)?\s*(?:thousand|million|billion|bn|k|m)?\b|\d[\d,]*(?:\.\d+)?\s*(?:thousand|million|billion)\s+dollars?/gi;
+
+/** The number words in a text that are held to the material. "one" is left out: "one of those programs" is not a figure. */
+function checkedWordNumbers(text: string): number[] {
+  return spelledNumbersIn(text).filter((value) => value !== 1);
+}
 
 /** Reads the numbers out of the text the model was given, so the reply can be held to them. `extraNumbers` are counts the code supplies. */
 export function replyMaterial(text: string, extraNumbers: number[] = []): ReplyMaterial {
@@ -30,6 +37,7 @@ export function replyMaterial(text: string, extraNumbers: number[] = []): ReplyM
   for (const match of text.replace(DOLLAR_EXPRESSION, ' ').replace(/,/g, '').matchAll(/\d+(?:\.\d+)?/g)) tokens.add(match[0]);
   // A dollar amount's digits are also allowed as a plain number ("the $500,000 ceiling" and "500,000 dollars").
   for (const match of text.replace(/,/g, '').matchAll(/\d+(?:\.\d+)?/g)) tokens.add(match[0]);
+  for (const value of checkedWordNumbers(text)) tokens.add(String(value));
   return { amounts: dollarAmountsIn(text), tokens };
 }
 
@@ -103,6 +111,10 @@ export function inspectReplyText(raw: unknown, material: ReplyMaterial, limits: 
   }
   for (const match of text.replace(DOLLAR_EXPRESSION, ' ').replace(/,/g, '').matchAll(/\d+(?:\.\d+)?/g)) {
     if (!material.tokens.has(match[0])) return fail('number');
+  }
+  // The same for numbers written in words ("nine staff"): a figure does not escape the check by being spelled out.
+  for (const value of checkedWordNumbers(text)) {
+    if (!material.tokens.has(String(value))) return fail('number');
   }
   return { text, reason: null };
 }

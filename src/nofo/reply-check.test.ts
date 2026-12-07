@@ -18,6 +18,19 @@ describe('checkReplyText', () => {
     expect(inspectReplyText(long('That is on page 99.'), material).reason).toBe('number');
   });
 
+  it('holds numbers written in words to the material too, except "one"', () => {
+    // Not in the material: rejected, however it is spelled.
+    expect(inspectReplyText(long('You may submit nine projects.'), material).reason).toBe('number');
+    expect(inspectReplyText(long('The match is twenty percent.'), material).reason).toBe('number');
+    // In the material as a word ("four projects"), as a count code supplied (3 and 7), or as digits: fine.
+    expect(inspectReplyText(long('The notice allows four projects.'), material).reason).toBeNull();
+    expect(inspectReplyText(long('I found three points and seven listings.'), material).reason).toBeNull();
+    // The material has the digits "12" (page 12), and that allows the word "twelve" as well.
+    expect(inspectReplyText(long('That is on page twelve.'), material).reason).toBeNull();
+    // "one" is a pronoun as often as a figure, so it is not held to the material.
+    expect(inspectReplyText(long('Is your organization one of those the notice names?'), material).reason).toBeNull();
+  });
+
   it('rejects a verdict on the applicant, a prediction, and a recommendation', () => {
     for (const bad of [
       'You are not eligible for this program.',

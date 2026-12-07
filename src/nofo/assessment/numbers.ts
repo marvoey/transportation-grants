@@ -24,6 +24,13 @@ export function numbersInText(text: string): number[] {
     const value = Number(match[0].replace(/,/g, ''));
     if (Number.isFinite(value)) out.push(value);
   }
+  out.push(...spelledNumbersIn(text));
+  return out;
+}
+
+/** The values of the number words in a text ("four" is 4, "twenty" is 20), in the order they appear. */
+export function spelledNumbersIn(text: string): number[] {
+  const out: number[] = [];
   for (const match of text.matchAll(/\b(zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)\b/gi)) {
     out.push(WORDS[match[1].toLowerCase()]);
   }

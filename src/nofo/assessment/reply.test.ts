@@ -155,7 +155,7 @@ describe('the stage and what changed (consultation shape)', () => {
   it('lets the reply use the step numbers and counts in those blocks, but no other number', async () => {
     const ok = `${GOOD.replace('?', '? This is step 2 of 3, and 1 item was settled.')}`;
     expect((await writeReply({ ...input, stage, changes }, reply(ok))).source).toBe('model');
-    expect((await writeReply({ ...input, stage, changes }, reply(GOOD.replace('?', '? That is step 7.')))).fallbackReason).toBe('number');
+    expect((await writeReply({ ...input, stage, changes }, reply(GOOD.replace('?', '? That is step 9.')))).fallbackReason).toBe('number');
   });
 
   it('the template opens with what changed and bridges into the stage before the question', () => {
